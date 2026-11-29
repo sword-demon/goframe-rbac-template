@@ -1,0 +1,102 @@
+package v1
+
+import "github.com/gogf/gf/v2/frame/g"
+
+type UserItem struct {
+	Id                 int64    `json:"id"`
+	Username           string   `json:"username"`
+	Nickname           string   `json:"nickname"`
+	Email              string   `json:"email"`
+	Phone              string   `json:"phone"`
+	Status             int      `json:"status"`
+	MustChangePassword bool     `json:"mustChangePassword"`
+	Roles              []string `json:"roles"`
+	DeptIDs            []int64  `json:"deptIds"`
+	CreatedAt          string   `json:"createdAt"`
+}
+
+type ListReq struct {
+	g.Meta   `path:"/users" method:"get" tags:"User" summary:"用户列表"`
+	Keyword  string `json:"keyword" dc:"用户名/昵称/邮箱/手机号"`
+	Status   *int   `json:"status" dc:"状态"`
+	Page     int    `json:"page" d:"1"`
+	PageSize int    `json:"pageSize" d:"20"`
+}
+
+type ListRes struct {
+	Total int        `json:"total"`
+	List  []UserItem `json:"list"`
+}
+
+type CreateReq struct {
+	g.Meta   `path:"/users" method:"post" tags:"User" summary:"新增用户"`
+	Username string   `json:"username" v:"required#请输入用户名"`
+	Password string   `json:"password" v:"required#请输入初始密码"`
+	Nickname string   `json:"nickname"`
+	Email    string   `json:"email"`
+	Phone    string   `json:"phone"`
+	Roles    []string `json:"roles"`
+	DeptIDs  []int64  `json:"deptIds"`
+}
+
+type CreateRes struct {
+	Id int64 `json:"id"`
+}
+
+type GetReq struct {
+	g.Meta `path:"/users/{id}" method:"get" tags:"User" summary:"用户详情"`
+	Id     int64 `json:"id"`
+}
+
+type GetRes struct {
+	User UserItem `json:"user"`
+}
+
+type UpdateReq struct {
+	g.Meta   `path:"/users/{id}" method:"put" tags:"User" summary:"编辑用户"`
+	Id       int64  `json:"id"`
+	Nickname string `json:"nickname"`
+	Email    string `json:"email"`
+	Phone    string `json:"phone"`
+}
+
+type UpdateRes struct{}
+
+type DeleteReq struct {
+	g.Meta `path:"/users/{id}" method:"delete" tags:"User" summary:"删除用户"`
+	Id     int64 `json:"id"`
+}
+
+type DeleteRes struct{}
+
+type StatusReq struct {
+	g.Meta `path:"/users/{id}/status" method:"put" tags:"User" summary:"启用/禁用用户"`
+	Id     int64 `json:"id"`
+	Status int   `json:"status" v:"in:0,1#非法状态"`
+}
+
+type StatusRes struct{}
+
+type PasswordReq struct {
+	g.Meta   `path:"/users/{id}/password" method:"put" tags:"User" summary:"重置用户密码"`
+	Id       int64  `json:"id"`
+	Password string `json:"password" v:"required#请输入新密码"`
+}
+
+type PasswordRes struct{}
+
+type RolesReq struct {
+	g.Meta `path:"/users/{id}/roles" method:"put" tags:"User" summary:"分配角色"`
+	Id     int64    `json:"id"`
+	Roles  []string `json:"roles"`
+}
+
+type RolesRes struct{}
+
+type DeptsReq struct {
+	g.Meta  `path:"/users/{id}/depts" method:"put" tags:"User" summary:"分配部门"`
+	Id      int64   `json:"id"`
+	DeptIDs []int64 `json:"deptIds"`
+}
+
+type DeptsRes struct{}

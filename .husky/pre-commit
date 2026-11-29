@@ -1,0 +1,4 @@
+cd "$(git rev-parse --show-toplevel)"
+PATH="web/node_modules/.bin:$PATH" lint-staged
+npm --prefix web run typecheck
+npm --prefix web run test

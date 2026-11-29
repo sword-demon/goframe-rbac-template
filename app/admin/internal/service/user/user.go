@@ -1,0 +1,501 @@
+package user
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
+	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gtime"
+
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/consts"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/dao"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/do"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/auth"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/mask"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/scope"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/token"
+)
+
+type ListQuery struct {
+	Keyword  string
+	Status   *int
+	Page     int
+	PageSize int
+}
+
+type View struct {
+	Id                 int64    `json:"id"`
+	Username           string   `json:"username"`
+	Nickname           string   `json:"nickname"`
+	Email              string   `json:"email"`
+	Phone              string   `json:"phone"`
+	Status             int      `json:"status"`
+	MustChangePassword bool     `json:"mustChangePassword"`
+	Roles              []string `json:"roles"`
+	DeptIDs            []int64  `json:"deptIds"`
+	CreatedAt          string   `json:"createdAt"`
+}
+
+type CreateInput struct {
+	Username string
+	Password string
+	Nickname string
+	Email    string
+	Phone    string
+	Roles    []string
+	DeptIDs  []int64
+}
+
+type UpdateInput struct {
+	Nickname string
+	Email    string
+	Phone    string
+}
+
+type Service struct {
+	policy *policy.Service
+	scope  *scope.Service
+	audit  *audit.Service
+	tokens *token.Service
+}
+
+func New(policyService *policy.Service, scopeService *scope.Service, auditService *audit.Service, tokenService *token.Service) *Service {
+	return &Service{policy: policyService, scope: scopeService, audit: auditService, tokens: tokenService}
+}
+
+func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error) {
+	if query.Page <= 0 {
+		query.Page = 1
+	}
+	if query.PageSize <= 0 {
+		query.PageSize = 20
+	}
+	if query.PageSize > 100 {
+		query.PageSize = 100
+	}
+	model := dao.SysUser.Ctx(ctx)
+	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
+		like := "%" + keyword + "%"
+		model = model.Where("(username LIKE ? OR nickname LIKE ? OR email LIKE ? OR phone LIKE ?)", like, like, like, like)
+	}
+	if query.Status != nil {
+		model = model.Where(dao.SysUser.Columns().Status, *query.Status)
+	}
+	scoped, err := s.scope.Apply(ctx, model, "user")
+	if err != nil {
+		return 0, nil, err
+	}
+	total, err := scoped.Count()
+	if err != nil {
+		return 0, nil, err
+	}
+	var rows []entity.SysUser
+	if err = scoped.Page(query.Page, query.PageSize).OrderDesc(dao.SysUser.Columns().Id).Scan(&rows); err != nil {
+		return 0, nil, err
+	}
+	unmask := s.canUnmask(ctx)
+	views := make([]View, 0, len(rows))
+	for i := range rows {
+		view, err := s.toView(ctx, &rows[i], unmask)
+		if err != nil {
+			return 0, nil, err
+		}
+		views = append(views, view)
+	}
+	if unmask && len(views) > 0 {
+		s.recordSensitiveView(ctx, "user.list", map[string]any{"count": len(views)})
+	}
+	return total, views, nil
+}
+
+func (s *Service) Get(ctx context.Context, id int64) (*View, error) {
+	model := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id)
+	scoped, err := s.scope.Apply(ctx, model, "user")
+	if err != nil {
+		return nil, err
+	}
+	var row entity.SysUser
+	if err = scoped.Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if row.Id == 0 {
+		return nil, gerror.NewCode(consts.CodeNotFound, "用户不存在")
+	}
+	unmask := s.canUnmask(ctx)
+	view, err := s.toView(ctx, &row, unmask)
+	if err != nil {
+		return nil, err
+	}
+	if unmask {
+		s.recordSensitiveView(ctx, "user", map[string]any{"userId": row.Id})
+	}
+	return &view, nil
+}
+
+func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) {
+	if len(input.Roles) > 0 {
+		if err := authz.RequireSuperAdmin(ctx); err != nil {
+			return 0, err
+		}
+	}
+	if err := s.ensureDeptScope(ctx, input.DeptIDs); err != nil {
+		return 0, err
+	}
+	if len([]rune(input.Password)) < 12 {
+		return 0, gerror.NewCode(consts.CodeValidationFailed, "密码至少 12 位")
+	}
+	if strings.TrimSpace(input.Username) == "" {
+		return 0, gerror.NewCode(consts.CodeValidationFailed, "用户名不能为空")
+	}
+	if err := s.ensureRoles(ctx, input.Roles); err != nil {
+		return 0, err
+	}
+	if err := s.ensureDepts(ctx, input.DeptIDs); err != nil {
+		return 0, err
+	}
+	count, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Username, input.Username).Count()
+	if err != nil {
+		return 0, err
+	}
+	if count > 0 {
+		return 0, gerror.NewCode(consts.CodeConflict, "用户名已存在")
+	}
+	hash, err := auth.HashPassword(input.Password)
+	if err != nil {
+		return 0, err
+	}
+	var userID int64
+	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		userID, err = tx.Model(dao.SysUser.Table()).Data(do.SysUser{
+			Username:           input.Username,
+			PasswordHash:       hash,
+			Nickname:           input.Nickname,
+			Email:              input.Email,
+			Phone:              input.Phone,
+			Status:             1,
+			MustChangePassword: 1,
+		}).InsertAndGetId()
+		if err != nil {
+			return err
+		}
+		for _, deptID := range input.DeptIDs {
+			if _, err = tx.Model(dao.SysUserDept.Table()).Data(do.SysUserDept{UserId: userID, DeptId: deptID}).Insert(); err != nil {
+				return err
+			}
+		}
+		return s.policy.ReplaceUserRoles(ctx, tx, userID, input.Roles)
+	})
+	if err != nil {
+		return 0, gerror.NewCode(consts.CodeConflict, "创建用户失败")
+	}
+	_ = s.policy.Reload(ctx)
+	s.recordChange(ctx, "user.create", userID, nil)
+	return userID, nil
+}
+
+func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error {
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	_, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Data(do.SysUser{
+		Nickname: input.Nickname,
+		Email:    input.Email,
+		Phone:    input.Phone,
+	}).Update()
+	if err != nil {
+		return err
+	}
+	s.recordChange(ctx, "user.update", id, nil)
+	return nil
+}
+
+func (s *Service) Delete(ctx context.Context, id int64) error {
+	if current, ok := reqctx.UserFrom(ctx); ok && current.ID == id {
+		return gerror.NewCode(consts.CodeConflict, "不能删除自己")
+	}
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	var target entity.SysUser
+	if err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Scan(&target); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if target.Id == 0 {
+		return gerror.NewCode(consts.CodeNotFound, "用户不存在")
+	}
+	roles, err := s.policy.RolesForUser(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, role := range roles {
+		if role == policy.SuperAdminRole {
+			users, err := s.policy.UsersForRole(ctx, policy.SuperAdminRole)
+			if err != nil {
+				return err
+			}
+			if len(users) <= 1 {
+				return gerror.NewCode(consts.CodeConflict, "不能删除最后一个超级管理员")
+			}
+		}
+	}
+	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if _, err := tx.Model(dao.SysUserDept.Table()).Where(dao.SysUserDept.Columns().UserId, id).Delete(); err != nil {
+			return err
+		}
+		if err := s.policy.ReplaceUserRoles(ctx, tx, id, nil); err != nil {
+			return err
+		}
+		_, err := tx.Model(dao.SysUser.Table()).Where(dao.SysUser.Columns().Id, id).Delete()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	_ = s.policy.Reload(ctx)
+	_ = s.tokens.RevokeAllForUser(ctx, id)
+	s.recordChange(ctx, "user.delete", id, nil)
+	return nil
+}
+
+func (s *Service) SetStatus(ctx context.Context, id int64, status int) error {
+	if current, ok := reqctx.UserFrom(ctx); ok && current.ID == id && status != 1 {
+		return gerror.NewCode(consts.CodeConflict, "不能禁用自己")
+	}
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	if status != 0 && status != 1 {
+		return gerror.NewCode(consts.CodeValidationFailed, "非法状态")
+	}
+	if _, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Data(do.SysUser{Status: status}).Update(); err != nil {
+		return err
+	}
+	if status == 0 {
+		_ = s.tokens.RevokeAllForUser(ctx, id)
+	}
+	s.recordChange(ctx, "user.status", id, map[string]any{"status": status})
+	return nil
+}
+
+func (s *Service) ResetPassword(ctx context.Context, id int64, password string) error {
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	if len([]rune(password)) < 12 {
+		return gerror.NewCode(consts.CodeValidationFailed, "密码至少 12 位")
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	if _, err = dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Data(do.SysUser{
+		PasswordHash:       hash,
+		MustChangePassword: 1,
+		FailedLoginCount:   0,
+		LockedUntil:        gtime.NewFromTime(time.Now().UTC().Add(-time.Minute)),
+	}).Update(); err != nil {
+		return err
+	}
+	_ = s.tokens.RevokeAllForUser(ctx, id)
+	s.recordChange(ctx, "user.password.reset", id, nil)
+	return nil
+}
+
+func (s *Service) SetRoles(ctx context.Context, id int64, roles []string) error {
+	if err := authz.RequireSuperAdmin(ctx); err != nil {
+		return err
+	}
+	if err := s.ensureRoles(ctx, roles); err != nil {
+		return err
+	}
+	if current, ok := reqctx.UserFrom(ctx); ok && current.ID == id {
+		hasSuper := false
+		for _, role := range roles {
+			if role == policy.SuperAdminRole {
+				hasSuper = true
+			}
+		}
+		if !hasSuper {
+			users, err := s.policy.UsersForRole(ctx, policy.SuperAdminRole)
+			if err != nil {
+				return err
+			}
+			if len(users) <= 1 {
+				return gerror.NewCode(consts.CodeConflict, "不能移除最后一个超级管理员")
+			}
+		}
+	}
+	err := g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		return s.policy.ReplaceUserRoles(ctx, tx, id, roles)
+	})
+	if err != nil {
+		return err
+	}
+	_ = s.policy.Reload(ctx)
+	s.recordChange(ctx, "user.roles", id, map[string]any{"roles": roles})
+	return nil
+}
+
+func (s *Service) SetDepts(ctx context.Context, id int64, deptIDs []int64) error {
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	if err := s.ensureDeptScope(ctx, deptIDs); err != nil {
+		return err
+	}
+	if err := s.ensureDepts(ctx, deptIDs); err != nil {
+		return err
+	}
+	err := g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if _, err := tx.Model(dao.SysUserDept.Table()).Where(dao.SysUserDept.Columns().UserId, id).Delete(); err != nil {
+			return err
+		}
+		for _, deptID := range deptIDs {
+			if _, err := tx.Model(dao.SysUserDept.Table()).Data(do.SysUserDept{UserId: id, DeptId: deptID}).Insert(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.recordChange(ctx, "user.depts", id, map[string]any{"deptIds": deptIDs})
+	return nil
+}
+
+func (s *Service) toView(ctx context.Context, row *entity.SysUser, unmask bool) (View, error) {
+	roles, err := s.policy.RolesForUser(ctx, row.Id)
+	if err != nil {
+		return View{}, err
+	}
+	var depts []entity.SysUserDept
+	if err = dao.SysUserDept.Ctx(ctx).Where(dao.SysUserDept.Columns().UserId, row.Id).Scan(&depts); err != nil {
+		return View{}, err
+	}
+	deptIDs := make([]int64, 0, len(depts))
+	for _, dept := range depts {
+		deptIDs = append(deptIDs, dept.DeptId)
+	}
+	email, phone := row.Email, row.Phone
+	if !unmask {
+		email, phone = mask.Email(email), mask.Phone(phone)
+	}
+	createdAt := ""
+	if row.CreatedAt != nil {
+		createdAt = row.CreatedAt.String()
+	}
+	return View{
+		Id:                 row.Id,
+		Username:           row.Username,
+		Nickname:           row.Nickname,
+		Email:              email,
+		Phone:              phone,
+		Status:             row.Status,
+		MustChangePassword: row.MustChangePassword == 1,
+		Roles:              roles,
+		DeptIDs:            deptIDs,
+		CreatedAt:          createdAt,
+	}, nil
+}
+
+func (s *Service) canUnmask(ctx context.Context) bool {
+	allowed, err := authz.Can(ctx, "sensitive:view")
+	return err == nil && allowed
+}
+
+func (s *Service) recordSensitiveView(ctx context.Context, resource string, detail map[string]any) {
+	actor, _ := reqctx.UserFrom(ctx)
+	if actor == nil || s.audit == nil {
+		return
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		ActorID:       actor.ID,
+		ActorUsername: actor.Username,
+		Action:        "user.sensitive.view",
+		Resource:      resource,
+		Result:        "success",
+		Detail:        detail,
+	})
+}
+
+func (s *Service) recordChange(ctx context.Context, action string, id int64, detail any) {
+	actor, _ := reqctx.UserFrom(ctx)
+	if actor == nil || s.audit == nil {
+		return
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		ActorID:       actor.ID,
+		ActorUsername: actor.Username,
+		Action:        action,
+		Resource:      "user",
+		ResourceID:    g.NewVar(id).String(),
+		Result:        "success",
+		Detail:        detail,
+	})
+}
+
+func (s *Service) ensureRoles(ctx context.Context, roles []string) error {
+	if len(roles) == 0 {
+		return nil
+	}
+	count, err := dao.SysRole.Ctx(ctx).WhereIn(dao.SysRole.Columns().Code, roles).Count()
+	if err != nil {
+		return err
+	}
+	if count != len(roles) {
+		return gerror.NewCode(consts.CodeValidationFailed, "包含不存在的角色")
+	}
+	return nil
+}
+
+func (s *Service) ensureDepts(ctx context.Context, deptIDs []int64) error {
+	if len(deptIDs) == 0 {
+		return nil
+	}
+	count, err := dao.SysDept.Ctx(ctx).WhereIn(dao.SysDept.Columns().Id, deptIDs).Count()
+	if err != nil {
+		return err
+	}
+	if count != len(deptIDs) {
+		return gerror.NewCode(consts.CodeValidationFailed, "包含不存在的部门")
+	}
+	return nil
+}
+
+func (s *Service) ensureDeptScope(ctx context.Context, deptIDs []int64) error {
+	if len(deptIDs) == 0 || authz.IsSuperAdmin(ctx) {
+		return nil
+	}
+	actor, ok := reqctx.UserFrom(ctx)
+	if !ok {
+		return gerror.NewCode(consts.CodeTokenInvalid)
+	}
+	current, err := s.scope.Resolve(ctx, actor.ID)
+	if err != nil {
+		return err
+	}
+	if current.Type == scope.TypeAll {
+		return nil
+	}
+	allowed := make(map[int64]struct{}, len(current.DeptIDs))
+	for _, id := range current.DeptIDs {
+		allowed[id] = struct{}{}
+	}
+	for _, id := range deptIDs {
+		if _, ok := allowed[id]; !ok {
+			return gerror.NewCode(consts.CodeForbidden, "不能操作数据范围外的部门")
+		}
+	}
+	return nil
+}

@@ -1,0 +1,42 @@
+package consts
+
+import "github.com/gogf/gf/v2/errors/gcode"
+
+// BizCode is a stable business error code with an HTTP status.
+type BizCode struct {
+	num     int
+	key     string
+	status  int
+	message string
+}
+
+func NewBizCode(num int, key string, status int, message string) BizCode {
+	return BizCode{num: num, key: key, status: status, message: message}
+}
+
+func (c BizCode) Code() int           { return c.num }
+func (c BizCode) Message() string     { return c.message }
+func (c BizCode) Detail() interface{} { return c.key }
+func (c BizCode) Key() string         { return c.key }
+func (c BizCode) HTTPStatus() int     { return c.status }
+
+var _ gcode.Code = BizCode{}
+
+var (
+	CodeOK                 = NewBizCode(0, "OK", 200, "OK")
+	CodeInvalidCredentials = NewBizCode(10001, "AUTH_INVALID_CREDENTIALS", 401, "用户名或密码错误")
+	CodeAccountLocked      = NewBizCode(10002, "AUTH_ACCOUNT_LOCKED", 423, "账号已锁定，请稍后再试")
+	CodeAccountDisabled    = NewBizCode(10003, "AUTH_ACCOUNT_DISABLED", 403, "账号已禁用")
+	CodeTokenInvalid       = NewBizCode(10004, "AUTH_TOKEN_INVALID", 401, "登录状态无效")
+	CodeTokenExpired       = NewBizCode(10005, "AUTH_TOKEN_EXPIRED", 401, "登录状态已过期")
+	CodeRefreshReuse       = NewBizCode(10006, "AUTH_REFRESH_REUSE", 401, "检测到令牌重放")
+	CodePasswordChange     = NewBizCode(10007, "AUTH_PASSWORD_CHANGE_REQUIRED", 403, "请先修改初始密码")
+	CodeForbidden          = NewBizCode(20001, "RBAC_PERMISSION_DENIED", 403, "无权执行该操作")
+	CodeNotFound           = NewBizCode(30001, "RESOURCE_NOT_FOUND", 404, "资源不存在")
+	CodeConflict           = NewBizCode(30002, "RESOURCE_CONFLICT", 409, "资源状态冲突")
+	CodeBadRequest         = NewBizCode(40001, "BAD_REQUEST", 400, "请求格式错误")
+	CodeValidationFailed   = NewBizCode(40002, "VALIDATION_FAILED", 422, "参数校验失败")
+	CodeRateLimited        = NewBizCode(42901, "RATE_LIMITED", 429, "请求过于频繁")
+	CodeInternalError      = NewBizCode(50001, "INTERNAL_ERROR", 500, "内部错误")
+	CodeDatabaseError      = NewBizCode(50002, "DATABASE_ERROR", 500, "数据操作失败")
+)

@@ -1,0 +1,42 @@
+# OS / editors
+**/.DS_Store
+Thumbs.db
+.idea/
+.settings/
+.vscode/
+.project
+.buildpath
+*.swp
+*.swo
+*.orig
+
+# Go build and test artifacts
+bin/
+output/
+temp/
+temp.yaml
+gf
+main
+main.exe
+*.exe
+*.test
+*.out
+
+# GoFrame local configuration (contains local DSN / secrets)
+**/manifest/config/config.yaml
+
+# Local environment overrides
+.env
+.env.local
+.env.*.local
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Test and log output
+coverage/
+*.log
+npm-debug.log*

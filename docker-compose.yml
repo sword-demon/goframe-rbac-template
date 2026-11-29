@@ -1,0 +1,73 @@
+name: goframe-rbac
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: goframe_rbac
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    image: migrate/migrate:v4.17.0
+    volumes:
+      - ./app/admin/manifest/sql:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=mysql://root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true"
+      - "up"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  seed:
+    image: goframe-rbac-admin:local
+    build:
+      context: .
+      dockerfile: app/admin/Dockerfile
+    command: ["/app/seed"]
+    environment:
+      DATABASE_DSN: "mysql:root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true"
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?set ADMIN_INITIAL_PASSWORD}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    image: goframe-rbac-admin:local
+    build:
+      context: .
+      dockerfile: app/admin/Dockerfile
+    environment:
+      DATABASE_DSN: "mysql:root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true"
+      SECURITY_COOKIE_SECURE: "false"
+      ENABLE_SWAGGER: "false"
+    ports:
+      - "8000:8000"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  nginx:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
