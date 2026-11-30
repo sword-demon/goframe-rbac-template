@@ -41,3 +41,20 @@
 - 审计：`GET /audit-logs`，支持时间、操作者、动作、结果、部门过滤与分页。
 - 个人中心：`GET/PUT /profile`、`PUT /profile/password`。
 - 运维：`GET /healthz`、`GET /readyz`；Swagger 仅开发环境默认开启。
+
+## v1.1 端点
+
+- 数据字典：`GET/POST /dicts`、`PUT/DELETE /dicts/{id}`、`GET/POST /dicts/{id}/items`、`PUT/DELETE /dict-items/{id}`；`GET /dicts/{code}` 为已登录用户可用的只读查询（类型与项均只返回启用记录）。权限 `dict:list|create|update|delete`。
+- 系统参数：`GET/POST /configs`、`GET/PUT/DELETE /configs/{id}`、`GET /configs/public`（已登录用户可读的公开参数）。权限 `config:list|create|update|delete`。
+- 职级：`GET/POST /ranks`、`GET/PUT/DELETE /ranks/{id}`、`GET /ranks/options`。权限 `rank:list|create|update|delete`。
+- 岗位：`GET/POST /posts`、`GET/PUT/DELETE /posts/{id}`、`GET /posts/options`。权限 `post:list|create|update|delete`。
+- 行政区划：`GET /regions?parentCode=`、`GET /regions/{code}`，只读。权限 `region:list`。
+- 用户载荷新增 `rankId`（可空）与 `postIds`（数组）。
+
+### v1.1 业务码
+
+- `RBAC_DICT_TYPE_IN_USE`（409）：字典类型下仍有字典项。
+- `RBAC_CONFIG_BUILTIN`（409）：内置参数不可删除。`system.name` 与 `audit.retentionDays` 均为内置参数。
+- `RBAC_RANK_IN_USE`（409）：职级仍被用户引用。
+- `RBAC_POST_IN_USE`（409）：岗位仍被用户引用。
+- `VALIDATION_INVALID_CONFIG_VALUE`（422）：参数值不符合声明的 `valueType`。

@@ -6,9 +6,14 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/auth"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
+	configService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/config"
 	deptService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dept"
+	dictService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dict"
 	permissionService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/permission"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
+	postService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/post"
+	rankService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/rank"
+	regionService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/region"
 	roleService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/role"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/scope"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/token"
@@ -25,6 +30,11 @@ var (
 	Dept       *deptService.Service
 	Permission *permissionService.Service
 	Role       *roleService.Service
+	Dict       *dictService.Service
+	Config     *configService.Service
+	Rank       *rankService.Service
+	Post       *postService.Service
+	Region     *regionService.Service
 )
 
 func Init(ctx context.Context) error {
@@ -40,6 +50,11 @@ func Init(ctx context.Context) error {
 	deptSvc := deptService.New(auditService)
 	permissionSvc := permissionService.New(policyService, auditService)
 	roleSvc := roleService.New(policyService, auditService)
+	dictSvc := dictService.New(auditService)
+	configSvc := configService.New(auditService)
+	rankSvc := rankService.New(auditService)
+	postSvc := postService.New(auditService)
+	regionSvc := regionService.New()
 	authz.Init(policyService, auditService)
 
 	Policy = policyService
@@ -51,5 +66,10 @@ func Init(ctx context.Context) error {
 	Dept = deptSvc
 	Permission = permissionSvc
 	Role = roleSvc
+	Dict = dictSvc
+	Config = configSvc
+	Rank = rankSvc
+	Post = postSvc
+	Region = regionSvc
 	return nil
 }

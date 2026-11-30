@@ -34,20 +34,30 @@ type ListQuery struct {
 	PageSize int
 }
 
+type PostView struct {
+	Id   int64  `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
 type View struct {
-	Id                 int64    `json:"id"`
-	Username           string   `json:"username"`
-	Nickname           string   `json:"nickname"`
-	Email              string   `json:"email"`
-	Phone              string   `json:"phone"`
-	IdCard             string   `json:"idCard"`
-	BankCard           string   `json:"bankCard"`
-	Address            string   `json:"address"`
-	Status             int      `json:"status"`
-	MustChangePassword bool     `json:"mustChangePassword"`
-	Roles              []string `json:"roles"`
-	DeptIDs            []int64  `json:"deptIds"`
-	CreatedAt          string   `json:"createdAt"`
+	Id                 int64      `json:"id"`
+	Username           string     `json:"username"`
+	Nickname           string     `json:"nickname"`
+	Email              string     `json:"email"`
+	Phone              string     `json:"phone"`
+	IdCard             string     `json:"idCard"`
+	BankCard           string     `json:"bankCard"`
+	Address            string     `json:"address"`
+	Status             int        `json:"status"`
+	MustChangePassword bool       `json:"mustChangePassword"`
+	Roles              []string   `json:"roles"`
+	DeptIDs            []int64    `json:"deptIds"`
+	RankID             int64      `json:"rankId"`
+	RankName           string     `json:"rankName"`
+	PostIDs            []int64    `json:"postIds"`
+	Posts              []PostView `json:"posts"`
+	CreatedAt          string     `json:"createdAt"`
 }
 
 type CreateInput struct {
@@ -61,6 +71,8 @@ type CreateInput struct {
 	Address  string
 	Roles    []string
 	DeptIDs  []int64
+	RankID   int64
+	PostIDs  []int64
 }
 
 type UpdateInput struct {
@@ -70,6 +82,8 @@ type UpdateInput struct {
 	IdCard   *string
 	BankCard *string
 	Address  *string
+	RankID   *int64
+	PostIDs  *[]int64
 }
 
 type Service struct {
@@ -185,6 +199,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if err := s.ensureDepts(ctx, input.DeptIDs); err != nil {
 		return 0, err
 	}
+	if err := s.ensureRankAssignable(ctx, input.RankID, 0); err != nil {
+		return 0, err
+	}
+	postIDs, err := s.ensurePostsAssignable(ctx, input.PostIDs, nil)
+	if err != nil {
+		return 0, err
+	}
 	count, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Username, input.Username).Count()
 	if err != nil {
 		return 0, err
@@ -208,6 +229,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 			BankCard:           input.BankCard,
 			Address:            input.Address,
 			Status:             1,
+			RankId:             input.RankID,
 			MustChangePassword: 1,
 		}).InsertAndGetId()
 		if err != nil {
@@ -215,6 +237,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		}
 		for _, deptID := range input.DeptIDs {
 			if _, err = tx.Model(dao.SysUserDept.Table()).Data(do.SysUserDept{UserId: userID, DeptId: deptID}).Insert(); err != nil {
+				return err
+			}
+		}
+		for _, postID := range postIDs {
+			if _, err = tx.Model(dao.SysUserPost.Table()).Data(do.SysUserPost{UserId: userID, PostId: postID}).Insert(); err != nil {
 				return err
 			}
 		}
@@ -229,30 +256,84 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if err := s.policy.ReloadAfter(ctx, "user create"); err != nil {
 		return 0, err
 	}
-	s.recordChange(ctx, "user.create", userID, nil)
+	s.recordChange(ctx, "user.create", userID, map[string]any{"rankId": input.RankID, "postIds": postIDs})
 	return userID, nil
 }
 
 func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error {
-	if _, err := s.getScoped(ctx, id); err != nil {
-		return err
-	}
-	if !anySet(input.Nickname, input.Email, input.Phone, input.IdCard, input.BankCard, input.Address) {
-		return gerror.NewCode(consts.CodeValidationFailed, "没有可更新的字段")
-	}
-	data := do.SysUser{
-		Nickname: deref(input.Nickname),
-		Email:    deref(input.Email),
-		Phone:    deref(input.Phone),
-		IdCard:   deref(input.IdCard),
-		BankCard: deref(input.BankCard),
-		Address:  deref(input.Address),
-	}
-	_, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Data(data).Update()
+	current, err := s.getScoped(ctx, id)
 	if err != nil {
 		return err
 	}
-	s.recordChange(ctx, "user.update", id, nil)
+	profileChanged := anySet(input.Nickname, input.Email, input.Phone, input.IdCard, input.BankCard, input.Address)
+	if !profileChanged && input.RankID == nil && input.PostIDs == nil {
+		return gerror.NewCode(consts.CodeValidationFailed, "没有可更新的字段")
+	}
+	if input.RankID != nil {
+		if err = s.ensureRankAssignable(ctx, *input.RankID, current.RankId); err != nil {
+			return err
+		}
+	}
+	var postIDs []int64
+	if input.PostIDs != nil {
+		currentPosts, postErr := s.currentPostIDs(ctx, id)
+		if postErr != nil {
+			return postErr
+		}
+		postIDs, err = s.ensurePostsAssignable(ctx, *input.PostIDs, currentPosts)
+		if err != nil {
+			return err
+		}
+	}
+	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if profileChanged || input.RankID != nil {
+			data := do.SysUser{
+				Nickname: deref(input.Nickname),
+				Email:    deref(input.Email),
+				Phone:    deref(input.Phone),
+				IdCard:   deref(input.IdCard),
+				BankCard: deref(input.BankCard),
+				Address:  deref(input.Address),
+			}
+			if input.RankID != nil {
+				data.RankId = *input.RankID
+			}
+			if _, err := tx.Model(dao.SysUser.Table()).
+				Where(dao.SysUser.Columns().Id, id).
+				Data(data).
+				Update(); err != nil {
+				return err
+			}
+		}
+		if input.PostIDs != nil {
+			if _, err := tx.Model(dao.SysUserPost.Table()).
+				Where(dao.SysUserPost.Columns().UserId, id).
+				Delete(); err != nil {
+				return err
+			}
+			for _, postID := range postIDs {
+				if _, err := tx.Model(dao.SysUserPost.Table()).Data(do.SysUserPost{
+					UserId: id,
+					PostId: postID,
+				}).Insert(); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if profileChanged {
+		s.recordChange(ctx, "user.update", id, nil)
+	}
+	if input.RankID != nil && *input.RankID != current.RankId {
+		s.recordChange(ctx, "user.rank", id, map[string]any{"rankId": *input.RankID})
+	}
+	if input.PostIDs != nil {
+		s.recordChange(ctx, "user.posts", id, map[string]any{"postIds": postIDs})
+	}
 	return nil
 }
 
@@ -280,6 +361,9 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	}
 	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 		if _, err := tx.Model(dao.SysUserDept.Table()).Where(dao.SysUserDept.Columns().UserId, id).Delete(); err != nil {
+			return err
+		}
+		if _, err := tx.Model(dao.SysUserPost.Table()).Where(dao.SysUserPost.Columns().UserId, id).Delete(); err != nil {
 			return err
 		}
 		if err := s.policy.ReplaceUserRoles(ctx, tx, id, nil); err != nil {
@@ -421,6 +505,36 @@ func (s *Service) toView(ctx context.Context, row *entity.SysUser, unmask bool) 
 	for _, dept := range depts {
 		deptIDs = append(deptIDs, dept.DeptId)
 	}
+	rankName := ""
+	if row.RankId > 0 {
+		var rank entity.SysRank
+		if err = dao.SysRank.Ctx(ctx).Where(dao.SysRank.Columns().Id, row.RankId).Scan(&rank); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return View{}, err
+		}
+		rankName = rank.Name
+	}
+	var links []entity.SysUserPost
+	if err = dao.SysUserPost.Ctx(ctx).Where(dao.SysUserPost.Columns().UserId, row.Id).Scan(&links); err != nil {
+		return View{}, err
+	}
+	postIDs := make([]int64, 0, len(links))
+	for _, link := range links {
+		postIDs = append(postIDs, link.PostId)
+	}
+	posts := make([]PostView, 0, len(postIDs))
+	if len(postIDs) > 0 {
+		var postRows []entity.SysPost
+		if err = dao.SysPost.Ctx(ctx).
+			WhereIn(dao.SysPost.Columns().Id, postIDs).
+			OrderAsc(dao.SysPost.Columns().Sort).
+			OrderAsc(dao.SysPost.Columns().Id).
+			Scan(&postRows); err != nil {
+			return View{}, err
+		}
+		for _, post := range postRows {
+			posts = append(posts, PostView{Id: post.Id, Code: post.Code, Name: post.Name})
+		}
+	}
 	email, phone := row.Email, row.Phone
 	idCard, bankCard, address := row.IdCard, row.BankCard, row.Address
 	if !unmask {
@@ -444,6 +558,10 @@ func (s *Service) toView(ctx context.Context, row *entity.SysUser, unmask bool) 
 		MustChangePassword: row.MustChangePassword == 1,
 		Roles:              roles,
 		DeptIDs:            deptIDs,
+		RankID:             row.RankId,
+		RankName:           rankName,
+		PostIDs:            postIDs,
+		Posts:              posts,
 		CreatedAt:          createdAt,
 	}, nil
 }
@@ -545,6 +663,68 @@ func (s *Service) ensureDeptScope(ctx context.Context, deptIDs []int64) error {
 		}
 	}
 	return nil
+}
+
+func (s *Service) currentPostIDs(ctx context.Context, userID int64) (map[int64]bool, error) {
+	var links []entity.SysUserPost
+	if err := dao.SysUserPost.Ctx(ctx).Where(dao.SysUserPost.Columns().UserId, userID).Scan(&links); err != nil {
+		return nil, err
+	}
+	current := make(map[int64]bool, len(links))
+	for _, link := range links {
+		current[link.PostId] = true
+	}
+	return current, nil
+}
+
+func (s *Service) ensureRankAssignable(ctx context.Context, rankID, currentID int64) error {
+	if rankID == 0 {
+		return nil
+	}
+	var rank entity.SysRank
+	if err := dao.SysRank.Ctx(ctx).Where(dao.SysRank.Columns().Id, rankID).Scan(&rank); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if rank.Id == 0 {
+		return gerror.NewCode(consts.CodeValidationFailed, "职级不存在")
+	}
+	if rank.Status != 1 && rankID != currentID {
+		return gerror.NewCode(consts.CodeValidationFailed, "停用的职级不能分配")
+	}
+	return nil
+}
+
+func (s *Service) ensurePostsAssignable(ctx context.Context, ids []int64, current map[int64]bool) ([]int64, error) {
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 {
+		return []int64{}, nil
+	}
+	var rows []entity.SysPost
+	if err := dao.SysPost.Ctx(ctx).WhereIn(dao.SysPost.Columns().Id, ids).Scan(&rows); err != nil {
+		return nil, err
+	}
+	if len(rows) != len(ids) {
+		return nil, gerror.NewCode(consts.CodeValidationFailed, "包含不存在的岗位")
+	}
+	for _, row := range rows {
+		if row.Status != 1 && !current[row.Id] {
+			return nil, gerror.NewCode(consts.CodeValidationFailed, "停用的岗位不能分配")
+		}
+	}
+	return ids, nil
+}
+
+func uniqueIDs(ids []int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids))
+	result := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		result = append(result, id)
+	}
+	return result
 }
 
 func anySet(values ...*string) bool {

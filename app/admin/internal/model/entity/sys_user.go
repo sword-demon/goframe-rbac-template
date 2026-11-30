@@ -20,6 +20,7 @@ type SysUser struct {
 	BankCard           string      `json:"bankCard"           orm:"bank_card"            description:""` //
 	Address            string      `json:"address"            orm:"address"              description:""` //
 	Status             int         `json:"status"             orm:"status"               description:""` //
+	RankId             int64       `json:"rankId"             orm:"rank_id"              description:""` //
 	MustChangePassword int         `json:"mustChangePassword" orm:"must_change_password" description:""` //
 	FailedLoginCount   int         `json:"failedLoginCount"   orm:"failed_login_count"   description:""` //
 	LockedUntil        *gtime.Time `json:"lockedUntil"        orm:"locked_until"         description:""` //

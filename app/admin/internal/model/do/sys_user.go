@@ -22,6 +22,7 @@ type SysUser struct {
 	BankCard           any         //
 	Address            any         //
 	Status             any         //
+	RankId             any         //
 	MustChangePassword any         //
 	FailedLoginCount   any         //
 	LockedUntil        *gtime.Time //

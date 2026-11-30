@@ -119,7 +119,15 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "[integration] seed: %v\n", err)
 		return 1
 	}
+	if err = verifyReferenceSeedCounts(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "[integration] %v\n", err)
+		return 1
+	}
 	if err = boot.Seed(ctx, seedAdminPassword); err != nil {
+		fmt.Fprintf(os.Stderr, "[integration] seed (idempotency check): %v\n", err)
+		return 1
+	}
+	if err = verifyReferenceSeedCounts(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "[integration] seed (idempotency check): %v\n", err)
 		return 1
 	}
@@ -142,6 +150,27 @@ func run(m *testing.M) int {
 	fmt.Fprintf(os.Stderr, "[integration] http %s\n", baseURL)
 
 	return m.Run()
+}
+
+// verifyReferenceSeedCounts asserts the reference-data seed is idempotent: the
+// second run must leave exactly the same row counts as the first.
+func verifyReferenceSeedCounts(ctx context.Context) error {
+	for table, want := range map[string]int64{
+		"sys_dict_type": 1,
+		"sys_dict_item": 2,
+		"sys_rank":      3,
+		"sys_post":      2,
+		"sys_region":    3347,
+	} {
+		count, err := g.DB().Model(table).Count()
+		if err != nil {
+			return fmt.Errorf("count %s: %w", table, err)
+		}
+		if int64(count) != want {
+			return fmt.Errorf("%s rows = %d, want %d after seed", table, count, want)
+		}
+	}
+	return nil
 }
 
 func testDatabaseConfig(raw string) (*mysql.Config, error) {

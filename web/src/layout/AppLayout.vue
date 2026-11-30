@@ -1,7 +1,7 @@
 <template>
   <el-container class="layout">
     <el-aside width="220px" class="aside">
-      <div class="brand">RBAC Admin</div>
+      <div class="brand">{{ systemName }}</div>
       <el-menu :default-active="route.path" router unique-opened>
         <el-menu-item index="/welcome">
           <el-icon><HomeFilled /></el-icon>
@@ -37,8 +37,9 @@
 
 <script setup lang="ts">
 import { ArrowDown, HomeFilled } from '@element-plus/icons-vue'
-import { computed } from 'vue'
+import { computed, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { configApi } from '../api/rbac'
 import { filterVisibleMenus } from '../router/menu'
 import { logoutAndReset } from '../router/logout'
 import { useAuthStore } from '../stores/auth'
@@ -48,6 +49,25 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const menus = computed(() => filterVisibleMenus(auth.menus))
+const systemName = ref('RBAC Admin')
+
+async function loadSystemName() {
+  try {
+    const data = await configApi.publicValues()
+    const name = data.list.find((item) => item.key === 'system.name')
+    if (typeof name?.value === 'string' && name.value !== '') {
+      systemName.value = name.value
+    }
+  } catch {
+    // Public parameters are cosmetic here; keep the default on failure.
+  }
+}
+
+watchEffect(() => {
+  if (auth.loggedIn) {
+    void loadSystemName()
+  }
+})
 
 async function onCommand(command: string) {
   if (command === 'profile') {

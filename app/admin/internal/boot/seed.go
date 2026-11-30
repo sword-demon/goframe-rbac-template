@@ -3,6 +3,7 @@ package boot
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -15,6 +16,9 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/auth"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/container"
 )
+
+//go:embed seeddata/regions.sql
+var regionSeedSQL string
 
 type permissionSeed struct {
 	Code      string
@@ -78,6 +82,26 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 	if err != nil {
 		return err
 	}
+	dictMenuID, err := ensurePermission(ctx, permissionSeed{Code: "menu:system:dict", Type: "menu", Name: "数据字典", Path: "/system/dict", Component: "system/dict/index", Icon: "Collection", Sort: 6, Visible: 1, Parent: systemMenuID})
+	if err != nil {
+		return err
+	}
+	configMenuID, err := ensurePermission(ctx, permissionSeed{Code: "menu:system:config", Type: "menu", Name: "系统参数", Path: "/system/config", Component: "system/config/index", Icon: "Tools", Sort: 7, Visible: 1, Parent: systemMenuID})
+	if err != nil {
+		return err
+	}
+	rankMenuID, err := ensurePermission(ctx, permissionSeed{Code: "menu:system:rank", Type: "menu", Name: "职级管理", Path: "/system/rank", Component: "system/rank/index", Icon: "Medal", Sort: 8, Visible: 1, Parent: systemMenuID})
+	if err != nil {
+		return err
+	}
+	postMenuID, err := ensurePermission(ctx, permissionSeed{Code: "menu:system:post", Type: "menu", Name: "岗位管理", Path: "/system/post", Component: "system/post/index", Icon: "Postcard", Sort: 9, Visible: 1, Parent: systemMenuID})
+	if err != nil {
+		return err
+	}
+	regionMenuID, err := ensurePermission(ctx, permissionSeed{Code: "menu:system:region", Type: "menu", Name: "行政区划", Path: "/system/region", Component: "system/region/index", Icon: "MapLocation", Sort: 10, Visible: 1, Parent: systemMenuID})
+	if err != nil {
+		return err
+	}
 
 	actions := []struct {
 		parent int64
@@ -105,6 +129,23 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 		{deptMenuID, "dept:delete", "button", "删除部门"},
 		{deptMenuID, "dept:move", "button", "移动部门"},
 		{auditMenuID, "audit:list", "api", "查询审计日志"},
+		{dictMenuID, "dict:list", "button", "查询数据字典"},
+		{dictMenuID, "dict:create", "button", "新增数据字典"},
+		{dictMenuID, "dict:update", "button", "编辑数据字典"},
+		{dictMenuID, "dict:delete", "button", "删除数据字典"},
+		{configMenuID, "config:list", "button", "查询系统参数"},
+		{configMenuID, "config:create", "button", "新增系统参数"},
+		{configMenuID, "config:update", "button", "编辑系统参数"},
+		{configMenuID, "config:delete", "button", "删除系统参数"},
+		{rankMenuID, "rank:list", "button", "查询职级"},
+		{rankMenuID, "rank:create", "button", "新增职级"},
+		{rankMenuID, "rank:update", "button", "编辑职级"},
+		{rankMenuID, "rank:delete", "button", "删除职级"},
+		{postMenuID, "post:list", "button", "查询岗位"},
+		{postMenuID, "post:create", "button", "新增岗位"},
+		{postMenuID, "post:update", "button", "编辑岗位"},
+		{postMenuID, "post:delete", "button", "删除岗位"},
+		{regionMenuID, "region:list", "button", "查询行政区划"},
 		{0, "sensitive:view", "api", "查看敏感字段明文"},
 	}
 	for i, action := range actions {
@@ -115,6 +156,9 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 		}
 	}
 
+	if err = seedReferenceData(ctx, tx); err != nil {
+		return err
+	}
 	adminID, err := ensureAdmin(ctx, password)
 	if err != nil {
 		return err
@@ -126,6 +170,136 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 		return err
 	}
 	return container.Policy.EnsureRolePermission(ctx, tx, "super_admin", "*")
+}
+
+func seedReferenceData(ctx context.Context, tx gdb.TX) error {
+	if err := ensureConfig(ctx, "audit.retentionDays", "180", "int", "system", "审计日志保留天数", 1, 0); err != nil {
+		return err
+	}
+	if err := ensureConfig(ctx, "system.name", "RBAC 管理后台", "string", "system", "系统名称", 1, 1); err != nil {
+		return err
+	}
+	dictTypeID, err := ensureDictType(ctx, "notice_type", "通知类型", 1, "示例字典，供业务页面演示")
+	if err != nil {
+		return err
+	}
+	for _, item := range []struct {
+		label string
+		value string
+		sort  int
+	}{
+		{label: "通知", value: "notice", sort: 1},
+		{label: "公告", value: "announcement", sort: 2},
+	} {
+		if err = ensureDictItem(ctx, dictTypeID, item.label, item.value, item.sort); err != nil {
+			return err
+		}
+	}
+	for _, rank := range []struct {
+		code string
+		name string
+		sort int
+	}{
+		{code: "P5", name: "初级", sort: 1},
+		{code: "P6", name: "中级", sort: 2},
+		{code: "M1", name: "主管", sort: 3},
+	} {
+		if _, err = ensureRank(ctx, rank.code, rank.name, rank.sort); err != nil {
+			return err
+		}
+	}
+	for _, post := range []struct {
+		code string
+		name string
+		sort int
+	}{
+		{code: "MANAGER", name: "部门经理", sort: 1},
+		{code: "STAFF", name: "职员", sort: 2},
+	} {
+		if _, err = ensurePost(ctx, post.code, post.name, post.sort); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(regionSeedSQL); err != nil {
+		return gerror.Wrap(err, "seed regions")
+	}
+	return nil
+}
+
+func ensureConfig(ctx context.Context, key, value, valueType, group, name string, builtin, public int) error {
+	var row entity.SysConfig
+	if err := dao.SysConfig.Ctx(ctx).Where(dao.SysConfig.Columns().ConfigKey, key).Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if row.Id > 0 {
+		return nil
+	}
+	_, err := dao.SysConfig.Ctx(ctx).Data(do.SysConfig{
+		ConfigKey:   key,
+		ConfigValue: value,
+		ValueType:   valueType,
+		GroupName:   group,
+		Name:        name,
+		Builtin:     builtin,
+		Public:      public,
+	}).Insert()
+	return err
+}
+
+func ensureDictType(ctx context.Context, code, name string, status int, remark string) (int64, error) {
+	var row entity.SysDictType
+	if err := dao.SysDictType.Ctx(ctx).Where(dao.SysDictType.Columns().Code, code).Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if row.Id > 0 {
+		return row.Id, nil
+	}
+	return dao.SysDictType.Ctx(ctx).Data(do.SysDictType{
+		Code: code, Name: name, Status: status, Remark: remark,
+	}).InsertAndGetId()
+}
+
+func ensureDictItem(ctx context.Context, typeID int64, label, value string, sort int) error {
+	var row entity.SysDictItem
+	if err := dao.SysDictItem.Ctx(ctx).
+		Where(dao.SysDictItem.Columns().TypeId, typeID).
+		Where(dao.SysDictItem.Columns().Value, value).
+		Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if row.Id > 0 {
+		return nil
+	}
+	_, err := dao.SysDictItem.Ctx(ctx).Data(do.SysDictItem{
+		TypeId: typeID, Label: label, Value: value, Sort: sort, Status: 1,
+	}).Insert()
+	return err
+}
+
+func ensureRank(ctx context.Context, code, name string, sort int) (int64, error) {
+	var row entity.SysRank
+	if err := dao.SysRank.Ctx(ctx).Where(dao.SysRank.Columns().Code, code).Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if row.Id > 0 {
+		return row.Id, nil
+	}
+	return dao.SysRank.Ctx(ctx).Data(do.SysRank{
+		Code: code, Name: name, Sort: sort, Status: 1,
+	}).InsertAndGetId()
+}
+
+func ensurePost(ctx context.Context, code, name string, sort int) (int64, error) {
+	var row entity.SysPost
+	if err := dao.SysPost.Ctx(ctx).Where(dao.SysPost.Columns().Code, code).Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if row.Id > 0 {
+		return row.Id, nil
+	}
+	return dao.SysPost.Ctx(ctx).Data(do.SysPost{
+		Code: code, Name: name, Sort: sort, Status: 1,
+	}).InsertAndGetId()
 }
 
 func ensureDept(ctx context.Context, code, name string, parentID int64, sort int) (int64, error) {

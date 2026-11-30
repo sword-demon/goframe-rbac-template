@@ -19,10 +19,15 @@
 
 <script setup lang="ts">
 import {
+  Collection,
   Document,
+  MapLocation,
+  Medal,
   Menu as MenuIcon,
   OfficeBuilding,
+  Postcard,
   Setting,
+  Tools,
   User,
   UserFilled,
 } from '@element-plus/icons-vue'
@@ -38,6 +43,11 @@ const icons: Record<string, Component> = {
   Menu: MenuIcon,
   OfficeBuilding,
   Document,
+  Collection,
+  Tools,
+  Medal,
+  Postcard,
+  MapLocation,
 }
 
 function iconOf(name: string): Component {

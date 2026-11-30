@@ -31,6 +31,7 @@ type SysUserColumns struct {
 	BankCard           string //
 	Address            string //
 	Status             string //
+	RankId             string //
 	MustChangePassword string //
 	FailedLoginCount   string //
 	LockedUntil        string //
@@ -52,6 +53,7 @@ var sysUserColumns = SysUserColumns{
 	BankCard:           "bank_card",
 	Address:            "address",
 	Status:             "status",
+	RankId:             "rank_id",
 	MustChangePassword: "must_change_password",
 	FailedLoginCount:   "failed_login_count",
 	LockedUntil:        "locked_until",

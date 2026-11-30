@@ -42,6 +42,10 @@
         <el-table-column label="部门" width="140">
           <template #default="{ row }">{{ deptNames(row.deptIds) }}</template>
         </el-table-column>
+        <el-table-column prop="rankName" label="职级" width="110" />
+        <el-table-column label="岗位" min-width="150">
+          <template #default="{ row }">{{ postNames(row) }}</template>
+        </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <el-switch
@@ -136,6 +140,26 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="职级">
+          <el-select v-model="form.rankId" clearable class="full">
+            <el-option
+              v-for="rank in rankChoices"
+              :key="rank.id"
+              :label="rank.label"
+              :value="rank.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="岗位">
+          <el-select v-model="form.postIds" multiple class="full">
+            <el-option
+              v-for="post in postChoices"
+              :key="post.id"
+              :label="post.label"
+              :value="post.id"
+            />
+          </el-select>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -150,9 +174,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deptApi, roleApi, userApi } from '../../api/rbac'
-import type { DeptNode, RoleItem, UserItem } from '../../api/types'
+import { deptApi, postApi, rankApi, roleApi, userApi } from '../../api/rbac'
+import type {
+  DeptNode,
+  ReferenceOption,
+  RoleItem,
+  UserItem,
+} from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
+import { withDisabledChoices } from '../../utils/reference'
 import { flattenDepts } from '../../utils/tree'
 
 const auth = useAuthStore()
@@ -161,6 +191,8 @@ const saving = ref(false)
 const users = ref<UserItem[]>([])
 const roles = ref<RoleItem[]>([])
 const depts = ref<DeptNode[]>([])
+const rankOptions = ref<ReferenceOption[]>([])
+const postOptions = ref<ReferenceOption[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
@@ -177,9 +209,41 @@ const form = reactive({
   phone: '',
   roles: [] as string[],
   deptIds: [] as number[],
+  rankId: undefined as number | undefined,
+  postIds: [] as number[],
 })
 
 const flatDepts = computed(() => flattenDepts(depts.value))
+
+const rankChoices = computed(() => {
+  const choices = rankOptions.value.map((rank) => ({
+    id: rank.id,
+    label: `${rank.name}（${rank.code}）`,
+  }))
+  const current = users.value.find((user) => user.id === editingId.value)
+  const held = current?.rankId
+    ? [
+        {
+          id: current.rankId,
+          label: current.rankName || String(current.rankId),
+        },
+      ]
+    : []
+  return withDisabledChoices(choices, held)
+})
+
+const postChoices = computed(() => {
+  const choices = postOptions.value.map((post) => ({
+    id: post.id,
+    label: `${post.name}（${post.code}）`,
+  }))
+  const current = users.value.find((user) => user.id === editingId.value)
+  const held = (current?.posts ?? []).map((post) => ({
+    id: post.id,
+    label: post.name,
+  }))
+  return withDisabledChoices(choices, held)
+})
 const canAssignRoles = computed(() => auth.roles.includes('super_admin'))
 
 onMounted(async () => {
@@ -202,6 +266,16 @@ async function loadOptions() {
       })
     )
   }
+  tasks.push(
+    rankApi.options().then((data) => {
+      rankOptions.value = data.list
+    })
+  )
+  tasks.push(
+    postApi.options().then((data) => {
+      postOptions.value = data.list
+    })
+  )
   await Promise.all(tasks)
 }
 
@@ -230,6 +304,10 @@ function deptNames(ids: number[]) {
   return ids.map((id) => map.get(id) ?? id).join('、')
 }
 
+function postNames(row: UserItem) {
+  return row.posts?.map((post) => post.name).join('、') ?? ''
+}
+
 function resetForm() {
   form.username = ''
   form.password = ''
@@ -238,6 +316,8 @@ function resetForm() {
   form.phone = ''
   form.roles = []
   form.deptIds = []
+  form.rankId = undefined
+  form.postIds = []
   editingId.value = null
 }
 
@@ -255,6 +335,8 @@ function openEdit(row: UserItem) {
   form.phone = row.phone
   form.roles = [...row.roles]
   form.deptIds = [...row.deptIds]
+  form.rankId = row.rankId || undefined
+  form.postIds = [...row.postIds]
   dialogVisible.value = true
 }
 
@@ -266,6 +348,8 @@ async function save() {
         nickname: form.nickname,
         email: form.email,
         phone: form.phone,
+        rankId: form.rankId ?? 0,
+        postIds: form.postIds,
       })
       if (canAssignRoles.value) {
         await userApi.setRoles(editingId.value, form.roles)
@@ -280,6 +364,8 @@ async function save() {
         phone: form.phone,
         roles: canAssignRoles.value ? form.roles : [],
         deptIds: form.deptIds,
+        rankId: form.rankId ?? 0,
+        postIds: form.postIds,
       })
     }
     ElMessage.success('保存成功')

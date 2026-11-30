@@ -13,11 +13,16 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/boot"
 	auditController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/audit"
 	authController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/auth"
+	configController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/config"
 	deptController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/dept"
+	dictController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/dict"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/health"
 	menuController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/menu"
 	permissionController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/permission"
+	postController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/post"
 	profileController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/profile"
+	rankController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/rank"
+	regionController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/region"
 	roleController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/role"
 	userController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/user"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/middleware/auth"
@@ -64,10 +69,15 @@ func NewServer() *ghttp.Server {
 		group.Bind(
 			authController.NewV1(),
 			auditController.NewV1(),
+			configController.NewV1(),
 			deptController.NewV1(),
+			dictController.NewV1(),
 			menuController.NewV1(),
 			permissionController.NewV1(),
+			postController.NewV1(),
 			profileController.NewV1(),
+			rankController.NewV1(),
+			regionController.NewV1(),
 			roleController.NewV1(),
 			userController.NewV1(),
 		)
@@ -86,7 +96,7 @@ func startBackgroundTasks(ctx context.Context) {
 			if err := container.Token.Cleanup(ctx); err != nil {
 				g.Log().Warning(ctx, "token cleanup failed:", err)
 			}
-			if err := container.Audit.Cleanup(ctx, 180); err != nil {
+			if err := container.Audit.Cleanup(ctx, container.Config.GetInt(ctx, "audit.retentionDays", 180)); err != nil {
 				g.Log().Warning(ctx, "audit cleanup failed:", err)
 			}
 		}

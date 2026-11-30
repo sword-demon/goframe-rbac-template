@@ -17,6 +17,13 @@
 - 迁移后执行一次性 `seed` 服务；顺序为 `migrate -> seed -> api`。
 - MySQL 备份通过 Dokploy 卷备份或外部 cron 完成，并定期验证恢复流程。
 
+## 基础数据种子
+
+- v1.1 的字典、参数、职级、岗位与行政区划全部由一次性 `seed` 服务写入，无需额外导入步骤；区划数据随二进制内嵌（`internal/boot/seeddata/regions.sql`），离线部署无需外网。
+- 种子幂等：已存在的记录不覆盖，重复执行只补齐缺失项。管理员手工修改过的参数值不会被重跑种子覆盖。
+- 升级到 v1.1 时按 `migrate -> seed -> api` 顺序执行；`000003`–`000006` 迁移与种子必须在 API 启动前完成。
+- 区划数据版本记录在 `regions.sql` 文件头（`Version: 2026.11`，取自 modood/Administrative-divisions-of-China 的 `pca-code.json`，抓取日期 2026-11-30，3347 行、31 个省级）。更新时重新运行 `python3 hack/gen-regions.py` 生成 SQL（文件头自动写入抓取日期）、执行 `go test ./app/admin/internal/boot/`，再随镜像发布。区划为只读数据，无管理后台写入路径。
+
 ## 可移植性
 
 - 应用代码不依赖 Dokploy；只增加部署文档和必要的 Compose 覆盖文件。

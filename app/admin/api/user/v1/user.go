@@ -2,20 +2,30 @@ package v1
 
 import "github.com/gogf/gf/v2/frame/g"
 
+type PostItem struct {
+	Id   int64  `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
 type UserItem struct {
-	Id                 int64    `json:"id"`
-	Username           string   `json:"username"`
-	Nickname           string   `json:"nickname"`
-	Email              string   `json:"email"`
-	Phone              string   `json:"phone"`
-	IdCard             string   `json:"idCard"`
-	BankCard           string   `json:"bankCard"`
-	Address            string   `json:"address"`
-	Status             int      `json:"status"`
-	MustChangePassword bool     `json:"mustChangePassword"`
-	Roles              []string `json:"roles"`
-	DeptIDs            []int64  `json:"deptIds"`
-	CreatedAt          string   `json:"createdAt"`
+	Id                 int64      `json:"id"`
+	Username           string     `json:"username"`
+	Nickname           string     `json:"nickname"`
+	Email              string     `json:"email"`
+	Phone              string     `json:"phone"`
+	IdCard             string     `json:"idCard"`
+	BankCard           string     `json:"bankCard"`
+	Address            string     `json:"address"`
+	Status             int        `json:"status"`
+	MustChangePassword bool       `json:"mustChangePassword"`
+	Roles              []string   `json:"roles"`
+	DeptIDs            []int64    `json:"deptIds"`
+	RankID             int64      `json:"rankId"`
+	RankName           string     `json:"rankName"`
+	PostIDs            []int64    `json:"postIds"`
+	Posts              []PostItem `json:"posts"`
+	CreatedAt          string     `json:"createdAt"`
 }
 
 type ListReq struct {
@@ -43,6 +53,8 @@ type CreateReq struct {
 	Address  string   `json:"address" v:"max-length:255#地址最多255个字符"`
 	Roles    []string `json:"roles"`
 	DeptIDs  []int64  `json:"deptIds"`
+	RankID   int64    `json:"rankId"`
+	PostIDs  []int64  `json:"postIds"`
 }
 
 type CreateRes struct {
@@ -60,13 +72,15 @@ type GetRes struct {
 
 type UpdateReq struct {
 	g.Meta   `path:"/users/{id}" method:"put" tags:"User" summary:"编辑用户"`
-	Id       int64   `json:"id"`
-	Nickname *string `json:"nickname" v:"max-length:64#昵称最多64个字符"`
-	Email    *string `json:"email" v:"max-length:128#邮箱最多128个字符"`
-	Phone    *string `json:"phone" v:"max-length:32#手机号最多32个字符"`
-	IdCard   *string `json:"idCard" v:"max-length:32#身份证号最多32个字符"`
-	BankCard *string `json:"bankCard" v:"max-length:32#银行卡号最多32个字符"`
-	Address  *string `json:"address" v:"max-length:255#地址最多255个字符"`
+	Id       int64    `json:"id"`
+	Nickname *string  `json:"nickname" v:"max-length:64#昵称最多64个字符"`
+	Email    *string  `json:"email" v:"max-length:128#邮箱最多128个字符"`
+	Phone    *string  `json:"phone" v:"max-length:32#手机号最多32个字符"`
+	IdCard   *string  `json:"idCard" v:"max-length:32#身份证号最多32个字符"`
+	BankCard *string  `json:"bankCard" v:"max-length:32#银行卡号最多32个字符"`
+	Address  *string  `json:"address" v:"max-length:255#地址最多255个字符"`
+	RankID   *int64   `json:"rankId"`
+	PostIDs  *[]int64 `json:"postIds"`
 }
 
 type UpdateRes struct{}

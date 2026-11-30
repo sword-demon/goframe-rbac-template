@@ -51,6 +51,8 @@ func (c *ControllerV1) Create(ctx context.Context, req *v1.CreateReq) (*v1.Creat
 		Address:  req.Address,
 		Roles:    req.Roles,
 		DeptIDs:  req.DeptIDs,
+		RankID:   req.RankID,
+		PostIDs:  req.PostIDs,
 	})
 	if err != nil {
 		return nil, err
@@ -81,6 +83,8 @@ func (c *ControllerV1) Update(ctx context.Context, req *v1.UpdateReq) (*v1.Updat
 		IdCard:   req.IdCard,
 		BankCard: req.BankCard,
 		Address:  req.Address,
+		RankID:   req.RankID,
+		PostIDs:  req.PostIDs,
 	}); err != nil {
 		return nil, err
 	}
@@ -138,6 +142,10 @@ func (c *ControllerV1) Depts(ctx context.Context, req *v1.DeptsReq) (*v1.DeptsRe
 }
 
 func toItem(item userService.View) v1.UserItem {
+	posts := make([]v1.PostItem, 0, len(item.Posts))
+	for _, post := range item.Posts {
+		posts = append(posts, v1.PostItem{Id: post.Id, Code: post.Code, Name: post.Name})
+	}
 	return v1.UserItem{
 		Id:                 item.Id,
 		Username:           item.Username,
@@ -151,6 +159,10 @@ func toItem(item userService.View) v1.UserItem {
 		MustChangePassword: item.MustChangePassword,
 		Roles:              item.Roles,
 		DeptIDs:            item.DeptIDs,
+		RankID:             item.RankID,
+		RankName:           item.RankName,
+		PostIDs:            item.PostIDs,
+		Posts:              posts,
 		CreatedAt:          item.CreatedAt,
 	}
 }

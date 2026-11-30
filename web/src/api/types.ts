@@ -37,6 +37,12 @@ export interface MenuNode {
   children?: MenuNode[]
 }
 
+export interface PostOption {
+  id: number
+  code: string
+  name: string
+}
+
 export interface UserItem {
   id: number
   username: string
@@ -47,7 +53,91 @@ export interface UserItem {
   mustChangePassword: boolean
   roles: string[]
   deptIds: number[]
+  rankId: number
+  rankName: string
+  postIds: number[]
+  posts: PostOption[]
   createdAt: string
+}
+
+export interface DictTypeItem {
+  id: number
+  code: string
+  name: string
+  status: number
+  remark: string
+  createdAt: string
+}
+
+export interface DictItem {
+  id: number
+  typeId: number
+  label: string
+  value: string
+  sort: number
+  tagColor: string
+  isDefault: boolean
+  status: number
+  remark: string
+  createdAt: string
+}
+
+export interface DictLookup {
+  type: DictTypeItem
+  items: DictItem[]
+}
+
+export interface ConfigItem {
+  id: number
+  key: string
+  value: string
+  valueType: 'string' | 'int' | 'bool' | 'json'
+  group: string
+  name: string
+  remark: string
+  builtin: boolean
+  public: boolean
+  createdAt: string
+}
+
+export interface PublicConfigItem {
+  key: string
+  valueType: string
+  value: unknown
+}
+
+export interface RankItem {
+  id: number
+  code: string
+  name: string
+  sort: number
+  status: number
+  remark: string
+  createdAt: string
+}
+
+export interface PostItem {
+  id: number
+  code: string
+  name: string
+  sort: number
+  status: number
+  remark: string
+  createdAt: string
+}
+
+export interface ReferenceOption {
+  id: number
+  code: string
+  name: string
+}
+
+export interface RegionItem {
+  code: string
+  parentCode: string
+  name: string
+  level: number
+  sort: number
 }
 
 export interface RoleItem {

@@ -14,10 +14,17 @@
 - Docker Compose 启动（可选 Dokploy）
 - Swagger 文档与种子数据
 
+## v1.1: 基础数据（已交付）
+
+- 数据字典（`sys_dict_type` / `sys_dict_item`，5 分钟进程内缓存）
+- 系统参数（`sys_config`，类型校验，内置参数保护，公开参数）
+- 职级与岗位（`sys_rank` / `sys_post` / `sys_user_post`，不参与授权）
+- 行政区划（`sys_region`，内嵌 3347 行省市区三级只读数据）
+- 详见 ADR-0011、ADR-0012、ADR-0013
+
 ## Next
 
-- 数据字典、系统参数、职级岗位、行政区划
-- PostgreSQL 适配
+- PostgreSQL 适配（v1.2，见 ADR-0014）
 
 ## Later
 

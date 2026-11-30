@@ -12,6 +12,11 @@ const components: Record<string, RouteComponent> = {
   'system/menu/index': () => import('../views/system/MenuList.vue'),
   'system/dept/index': () => import('../views/system/DeptList.vue'),
   'system/audit/index': () => import('../views/system/AuditList.vue'),
+  'system/dict/index': () => import('../views/system/DictList.vue'),
+  'system/config/index': () => import('../views/system/ConfigList.vue'),
+  'system/rank/index': () => import('../views/system/RankList.vue'),
+  'system/post/index': () => import('../views/system/PostList.vue'),
+  'system/region/index': () => import('../views/system/RegionList.vue'),
 }
 
 const catalog: CatalogEntry[] = [
@@ -39,6 +44,31 @@ const catalog: CatalogEntry[] = [
     path: '/system/audit',
     name: 'audit',
     component: 'system/audit/index',
+  },
+  {
+    path: '/system/dict',
+    name: 'dicts',
+    component: 'system/dict/index',
+  },
+  {
+    path: '/system/config',
+    name: 'configs',
+    component: 'system/config/index',
+  },
+  {
+    path: '/system/rank',
+    name: 'ranks',
+    component: 'system/rank/index',
+  },
+  {
+    path: '/system/post',
+    name: 'posts',
+    component: 'system/post/index',
+  },
+  {
+    path: '/system/region',
+    name: 'regions',
+    component: 'system/region/index',
   },
 ]
 

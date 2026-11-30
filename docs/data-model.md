@@ -10,7 +10,7 @@
 
 ## 核心表
 
-**`sys_user`**: `id`、`username`、`password_hash`、`nickname`、`email`、`phone`、`id_card`、`bank_card`、`address`、`status`、`must_change_password`、`failed_login_count`、`locked_until`、`last_login_at`、`created_at`、`updated_at`、`deleted_at`。唯一键 `(username, deleted_at)`。`id_card`、`bank_card`、`address` 与 `email`、`phone` 一样默认脱敏。
+**`sys_user`**: `id`、`username`、`password_hash`、`nickname`、`email`、`phone`、`id_card`、`bank_card`、`address`、`status`、`rank_id`、`must_change_password`、`failed_login_count`、`locked_until`、`last_login_at`、`created_at`、`updated_at`、`deleted_at`。唯一键 `(username, deleted_at)`。`id_card`、`bank_card`、`address` 与 `email`、`phone` 一样默认脱敏。`rank_id=0` 表示未设置职级，不建外键。
 
 **`sys_dept`**: `id`、`parent_id`、`name`、`code`、`sort`、`status`、`created_at`、`updated_at`、`deleted_at`。唯一键 `(code, deleted_at)`，索引 `parent_id`。
 
@@ -21,6 +21,22 @@
 **`sys_role_dept`**: `role_id`、`dept_id`、`created_at`。主键 `(role_id, dept_id)`，索引 `dept_id`。
 
 **`sys_permission`**: `id`、`parent_id`、`type`、`code`、`name`、`path`、`component`、`icon`、`sort`、`visible`、`status`、`created_at`、`updated_at`、`deleted_at`。唯一键 `(code, deleted_at)`，索引 `parent_id`、`type`。
+
+## 基础数据表
+
+**`sys_dict_type`**: `id`、`code`、`name`、`status`、`remark`、时间戳、`deleted_at`。唯一键 `(code, deleted_at)`。字典类型是业务可选值的分组，不承载系统枚举。
+
+**`sys_dict_item`**: `id`、`type_id`、`label`、`value`、`sort`、`tag_color`、`is_default`、`status`、`remark`、时间戳、`deleted_at`。唯一键 `(type_id, value, deleted_at)`。同一类型最多一个默认项，由服务层在事务中保证；`value` 创建后不可变。
+
+**`sys_config`**: `id`、`config_key`、`config_value`、`value_type`、`group_name`、`name`、`remark`、`builtin`、`public`、时间戳、`deleted_at`。唯一键 `(config_key, deleted_at)`。`value_type` 为 `string`、`int`、`bool` 或 `json`；内置参数不可删除。
+
+**`sys_rank`**: `id`、`code`、`name`、`sort`、`status`、`remark`、时间戳、`deleted_at`。唯一键 `(code, deleted_at)`。一个用户至多一个职级。
+
+**`sys_post`**: 字段与 `sys_rank` 一致，唯一键 `(code, deleted_at)`。一个用户可任多个岗位。
+
+**`sys_user_post`**: `user_id`、`post_id`、`created_at`。主键 `(user_id, post_id)`，索引 `post_id`；硬删除。
+
+**`sys_region`**: `code CHAR(6)` 主键、`parent_code`、`name`、`level`、`sort`、时间戳。索引 `parent_code`、`level`。省、市、区县三级由种子维护，不软删除，不提供写接口。
 
 ## 令牌表
 
@@ -41,6 +57,9 @@
 ## 关系
 
 - 用户与部门多对多，通过 `sys_user_dept`。
+- 用户与岗位多对多，通过 `sys_user_post`；用户与职级多对一，通过 `sys_user.rank_id`。
+- 职级与岗位是组织元数据，不参与 Casbin 授权或数据权限（ADR-0012）。
 - 角色的数据范围由 `sys_role.data_scope_type` 表达，自定义部门通过 `sys_role_dept`。
 - 用户-角色、角色-权限只存 Casbin，不建重复关系表。
 - 审计日志的部门归属通过 `sys_audit_log_dept` 保存事件时快照。
+- 行政区划通过 `parent_code` 表达父子关系，区划代码为主键，不使用软删除。
