@@ -170,7 +170,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	_ = s.policy.Reload(ctx)
+	if err = s.policy.Reload(ctx); err != nil {
+		return 0, gerror.Wrap(err, "reload policy after role create")
+	}
 	s.record(ctx, "role.create", roleID, nil)
 	return roleID, nil
 }
@@ -229,7 +231,9 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	_ = s.policy.Reload(ctx)
+	if err := s.policy.Reload(ctx); err != nil {
+		return gerror.Wrap(err, "reload policy after role delete")
+	}
 	s.record(ctx, "role.delete", id, nil)
 	return nil
 }
@@ -257,7 +261,9 @@ func (s *Service) SetPermissions(ctx context.Context, id int64, codes []string) 
 	if err != nil {
 		return err
 	}
-	_ = s.policy.Reload(ctx)
+	if err := s.policy.Reload(ctx); err != nil {
+		return gerror.Wrap(err, "reload policy after role permission update")
+	}
 	s.record(ctx, "role.permissions", id, map[string]any{"count": len(codes)})
 	return nil
 }

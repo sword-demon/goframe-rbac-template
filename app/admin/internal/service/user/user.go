@@ -198,7 +198,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if err != nil {
 		return 0, gerror.NewCode(consts.CodeConflict, "创建用户失败")
 	}
-	_ = s.policy.Reload(ctx)
+	if err := s.policy.Reload(ctx); err != nil {
+		return 0, gerror.Wrap(err, "reload policy after user create")
+	}
 	s.recordChange(ctx, "user.create", userID, nil)
 	return userID, nil
 }
@@ -261,7 +263,9 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	_ = s.policy.Reload(ctx)
+	if err := s.policy.Reload(ctx); err != nil {
+		return gerror.Wrap(err, "reload policy after user delete")
+	}
 	_ = s.tokens.RevokeAllForUser(ctx, id)
 	s.recordChange(ctx, "user.delete", id, nil)
 	return nil
@@ -341,7 +345,9 @@ func (s *Service) SetRoles(ctx context.Context, id int64, roles []string) error 
 	if err != nil {
 		return err
 	}
-	_ = s.policy.Reload(ctx)
+	if err := s.policy.Reload(ctx); err != nil {
+		return gerror.Wrap(err, "reload policy after user roles")
+	}
 	s.recordChange(ctx, "user.roles", id, map[string]any{"roles": roles})
 	return nil
 }
