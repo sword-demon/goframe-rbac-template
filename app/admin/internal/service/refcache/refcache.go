@@ -56,9 +56,3 @@ func (c *Cache[V]) Delete(key string) {
 	delete(c.items, key)
 	c.mu.Unlock()
 }
-
-func (c *Cache[V]) Clear() {
-	c.mu.Lock()
-	c.items = make(map[string]entry[V])
-	c.mu.Unlock()
-}

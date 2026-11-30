@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -15,7 +14,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/refdata"
 )
 
 type View struct {
@@ -65,7 +64,7 @@ func New(auditService *audit.Service) *Service {
 }
 
 func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error) {
-	query.Page, query.PageSize = normalizePage(query.Page, query.PageSize)
+	query.Page, query.PageSize = refdata.NormalizePage(query.Page, query.PageSize)
 	model := dao.SysPost.Ctx(ctx)
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
@@ -98,7 +97,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if input.Code == "" || input.Name == "" {
 		return 0, gerror.NewCode(consts.CodeValidationFailed, "岗位编码和名称不能为空")
 	}
-	if err := validateStatus(input.Status); err != nil {
+	if err := refdata.ValidateStatus(input.Status); err != nil {
 		return 0, err
 	}
 	count, err := dao.SysPost.Ctx(ctx).Where(dao.SysPost.Columns().Code, input.Code).Count()
@@ -117,7 +116,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		}
 		return 0, err
 	}
-	s.record(ctx, "post.create", id, map[string]any{"code": input.Code})
+	s.audit.RecordFor(ctx, "post", "post.create", id, map[string]any{"code": input.Code})
 	return id, nil
 }
 
@@ -129,7 +128,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	if input.Name == "" {
 		return gerror.NewCode(consts.CodeValidationFailed, "岗位名称不能为空")
 	}
-	if err := validateStatus(input.Status); err != nil {
+	if err := refdata.ValidateStatus(input.Status); err != nil {
 		return err
 	}
 	if _, err := dao.SysPost.Ctx(ctx).Where(dao.SysPost.Columns().Id, id).Data(do.SysPost{
@@ -137,7 +136,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	}).Update(); err != nil {
 		return err
 	}
-	s.record(ctx, "post.update", id, nil)
+	s.audit.RecordFor(ctx, "post", "post.update", id, nil)
 	return nil
 }
 
@@ -145,27 +144,19 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if _, err := s.ensureExists(ctx, id); err != nil {
 		return err
 	}
-	var links []entity.SysUserPost
-	if err := dao.SysUserPost.Ctx(ctx).Where(dao.SysUserPost.Columns().PostId, id).Scan(&links); err != nil {
+	// User deletion hard-deletes its sys_user_post links, so any surviving link
+	// means an active user still holds the post.
+	links, err := dao.SysUserPost.Ctx(ctx).Where(dao.SysUserPost.Columns().PostId, id).Count()
+	if err != nil {
 		return err
 	}
-	if len(links) > 0 {
-		userIDs := make([]int64, 0, len(links))
-		for _, link := range links {
-			userIDs = append(userIDs, link.UserId)
-		}
-		users, err := dao.SysUser.Ctx(ctx).WhereIn(dao.SysUser.Columns().Id, userIDs).Count()
-		if err != nil {
-			return err
-		}
-		if users > 0 {
-			return gerror.NewCode(consts.CodePostInUse)
-		}
+	if links > 0 {
+		return gerror.NewCode(consts.CodePostInUse)
 	}
 	if _, err := dao.SysPost.Ctx(ctx).Where(dao.SysPost.Columns().Id, id).Delete(); err != nil {
 		return err
 	}
-	s.record(ctx, "post.delete", id, nil)
+	s.audit.RecordFor(ctx, "post", "post.delete", id, nil)
 	return nil
 }
 
@@ -196,49 +187,10 @@ func (s *Service) ensureExists(ctx context.Context, id int64) (*entity.SysPost, 
 	return &row, nil
 }
 
-func (s *Service) record(ctx context.Context, action string, id int64, detail any) {
-	actor, _ := reqctx.UserFrom(ctx)
-	if actor == nil || s.audit == nil {
-		return
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		ActorID:       actor.ID,
-		ActorUsername: actor.Username,
-		Action:        action,
-		Resource:      "post",
-		ResourceID:    strconv.FormatInt(id, 10),
-		Result:        "success",
-		Detail:        detail,
-	})
-}
-
 func toView(row entity.SysPost) View {
-	createdAt := ""
-	if row.CreatedAt != nil {
-		createdAt = row.CreatedAt.String()
-	}
+	createdAt := refdata.CreatedAt(row.CreatedAt)
 	return View{
 		Id: row.Id, Code: row.Code, Name: row.Name, Sort: row.Sort,
 		Status: row.Status, Remark: row.Remark, CreatedAt: createdAt,
 	}
-}
-
-func normalizePage(page, pageSize int) (int, int) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	return page, pageSize
-}
-
-func validateStatus(status int) error {
-	if status != 0 && status != 1 {
-		return gerror.NewCode(consts.CodeValidationFailed, "非法状态")
-	}
-	return nil
 }

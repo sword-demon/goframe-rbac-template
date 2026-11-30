@@ -28,13 +28,3 @@ func TestCacheGetSetDeleteAndExpiry(t *testing.T) {
 		t.Fatal("expired key should not hit")
 	}
 }
-
-func TestCacheClear(t *testing.T) {
-	cache := New[int](time.Minute)
-	cache.Set("a", 1)
-	cache.Set("b", 2)
-	cache.Clear()
-	if _, ok := cache.Get("a"); ok {
-		t.Fatal("cleared key should not hit")
-	}
-}

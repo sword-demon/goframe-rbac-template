@@ -18,7 +18,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/refcache"
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/refdata"
 )
 
 const (
@@ -26,11 +26,35 @@ const (
 	publicCacheKey = "\x00public"
 )
 
-var valueTypes = map[string]struct{}{
-	"string": {},
-	"int":    {},
-	"bool":   {},
-	"json":   {},
+// valueTypes is the declared parameter-type registry; each parser converts the
+// stored raw string into the value exposed to clients.
+var valueTypes = map[string]func(raw string) (any, error){
+	"string": func(raw string) (any, error) {
+		return raw, nil
+	},
+	"int": func(raw string) (any, error) {
+		value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil {
+			return nil, gerror.NewCode(consts.CodeInvalidConfigValue)
+		}
+		return value, nil
+	},
+	"bool": func(raw string) (any, error) {
+		switch raw {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		}
+		return nil, gerror.NewCode(consts.CodeInvalidConfigValue)
+	},
+	"json": func(raw string) (any, error) {
+		var value any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			return nil, gerror.NewCode(consts.CodeInvalidConfigValue)
+		}
+		return value, nil
+	},
 }
 
 type View struct {
@@ -99,7 +123,7 @@ func New(auditService *audit.Service) *Service {
 }
 
 func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error) {
-	query.Page, query.PageSize = normalizePage(query.Page, query.PageSize)
+	query.Page, query.PageSize = refdata.NormalizePage(query.Page, query.PageSize)
 	model := dao.SysConfig.Ctx(ctx)
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
@@ -164,7 +188,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		Name:        input.Name,
 		Remark:      input.Remark,
 		Builtin:     0,
-		Public:      boolInt(input.Public),
+		Public:      refdata.BoolInt(input.Public),
 	}).InsertAndGetId()
 	if err != nil {
 		if dberr.IsDuplicateKey(err) {
@@ -173,7 +197,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		return 0, err
 	}
 	s.invalidate(input.Key)
-	s.record(ctx, "config.create", id, map[string]any{"key": input.Key})
+	s.audit.RecordFor(ctx, "config", "config.create", id, map[string]any{"key": input.Key})
 	return id, nil
 }
 
@@ -198,12 +222,12 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 		GroupName:   group,
 		Name:        input.Name,
 		Remark:      input.Remark,
-		Public:      boolInt(input.Public),
+		Public:      refdata.BoolInt(input.Public),
 	}).Update(); err != nil {
 		return err
 	}
 	s.invalidate(row.ConfigKey)
-	s.record(ctx, "config.update", id, map[string]any{"key": row.ConfigKey})
+	s.audit.RecordFor(ctx, "config", "config.update", id, map[string]any{"key": row.ConfigKey})
 	return nil
 }
 
@@ -219,7 +243,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		return err
 	}
 	s.invalidate(row.ConfigKey)
-	s.record(ctx, "config.delete", id, map[string]any{"key": row.ConfigKey})
+	s.audit.RecordFor(ctx, "config", "config.delete", id, map[string]any{"key": row.ConfigKey})
 	return nil
 }
 
@@ -295,97 +319,29 @@ func (s *Service) ensureExists(ctx context.Context, id int64) (*entity.SysConfig
 	return &row, nil
 }
 
-func (s *Service) record(ctx context.Context, action string, id int64, detail any) {
-	actor, _ := reqctx.UserFrom(ctx)
-	if actor == nil || s.audit == nil {
-		return
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		ActorID:       actor.ID,
-		ActorUsername: actor.Username,
-		Action:        action,
-		Resource:      "config",
-		ResourceID:    strconv.FormatInt(id, 10),
-		Result:        "success",
-		Detail:        detail,
-	})
-}
-
+// validateValue rejects a raw value that the declared type cannot represent.
 func validateValue(valueType, value string) error {
-	switch valueType {
-	case "string":
-		if len([]rune(value)) > 1024 {
-			return gerror.NewCode(consts.CodeInvalidConfigValue, "字符串参数最多 1024 个字符")
-		}
-	case "int":
-		if _, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err != nil {
-			return gerror.NewCode(consts.CodeInvalidConfigValue)
-		}
-	case "bool":
-		if value != "true" && value != "false" {
-			return gerror.NewCode(consts.CodeInvalidConfigValue)
-		}
-	case "json":
-		if !json.Valid([]byte(value)) {
-			return gerror.NewCode(consts.CodeInvalidConfigValue)
-		}
-	default:
-		return gerror.NewCode(consts.CodeValidationFailed, "非法参数类型")
+	if valueType == "string" && len([]rune(value)) > 1024 {
+		return gerror.NewCode(consts.CodeInvalidConfigValue, "字符串参数最多 1024 个字符")
 	}
-	return nil
+	_, err := convert(valueType, value)
+	return err
 }
 
+// convert parses a raw value according to its declared type.
 func convert(valueType, raw string) (any, error) {
-	switch valueType {
-	case "string":
-		return raw, nil
-	case "int":
-		value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-		if err != nil {
-			return nil, gerror.NewCode(consts.CodeInvalidConfigValue)
-		}
-		return value, nil
-	case "bool":
-		return raw == "true", nil
-	case "json":
-		var value any
-		if err := json.Unmarshal([]byte(raw), &value); err != nil {
-			return nil, gerror.NewCode(consts.CodeInvalidConfigValue)
-		}
-		return value, nil
-	default:
+	parse, ok := valueTypes[valueType]
+	if !ok {
 		return nil, gerror.NewCode(consts.CodeValidationFailed, "非法参数类型")
 	}
+	return parse(raw)
 }
 
 func toView(row entity.SysConfig) View {
-	createdAt := ""
-	if row.CreatedAt != nil {
-		createdAt = row.CreatedAt.String()
-	}
+	createdAt := refdata.CreatedAt(row.CreatedAt)
 	return View{
 		Id: row.Id, Key: row.ConfigKey, Value: row.ConfigValue, ValueType: row.ValueType,
 		Group: row.GroupName, Name: row.Name, Remark: row.Remark,
 		Builtin: row.Builtin == 1, Public: row.Public == 1, CreatedAt: createdAt,
 	}
-}
-
-func normalizePage(page, pageSize int) (int, int) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	return page, pageSize
-}
-
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }

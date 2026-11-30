@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +18,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/refcache"
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/refdata"
 )
 
 const cacheTTL = 5 * time.Minute
@@ -100,7 +99,7 @@ func New(auditService *audit.Service) *Service {
 }
 
 func (s *Service) ListTypes(ctx context.Context, query ListQuery) (int, []TypeView, error) {
-	query.Page, query.PageSize = normalizePage(query.Page, query.PageSize)
+	query.Page, query.PageSize = refdata.NormalizePage(query.Page, query.PageSize)
 	model := dao.SysDictType.Ctx(ctx)
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
@@ -132,7 +131,7 @@ func (s *Service) CreateType(ctx context.Context, input CreateTypeInput) (int64,
 	if input.Code == "" || input.Name == "" {
 		return 0, gerror.NewCode(consts.CodeValidationFailed, "字典编码和名称不能为空")
 	}
-	if err := validateStatus(input.Status); err != nil {
+	if err := refdata.ValidateStatus(input.Status); err != nil {
 		return 0, err
 	}
 	count, err := dao.SysDictType.Ctx(ctx).Where(dao.SysDictType.Columns().Code, input.Code).Count()
@@ -154,7 +153,7 @@ func (s *Service) CreateType(ctx context.Context, input CreateTypeInput) (int64,
 		}
 		return 0, err
 	}
-	s.record(ctx, "dict.type.create", id, map[string]any{"code": input.Code})
+	s.audit.RecordFor(ctx, "dict", "dict.type.create", id, map[string]any{"code": input.Code})
 	return id, nil
 }
 
@@ -167,7 +166,7 @@ func (s *Service) UpdateType(ctx context.Context, id int64, input UpdateTypeInpu
 	if input.Name == "" {
 		return gerror.NewCode(consts.CodeValidationFailed, "字典名称不能为空")
 	}
-	if err = validateStatus(input.Status); err != nil {
+	if err = refdata.ValidateStatus(input.Status); err != nil {
 		return err
 	}
 	if _, err = dao.SysDictType.Ctx(ctx).Where(dao.SysDictType.Columns().Id, id).Data(do.SysDictType{
@@ -178,7 +177,7 @@ func (s *Service) UpdateType(ctx context.Context, id int64, input UpdateTypeInpu
 		return err
 	}
 	s.cache.Delete(row.Code)
-	s.record(ctx, "dict.type.update", id, map[string]any{"code": row.Code})
+	s.audit.RecordFor(ctx, "dict", "dict.type.update", id, map[string]any{"code": row.Code})
 	return nil
 }
 
@@ -198,7 +197,7 @@ func (s *Service) DeleteType(ctx context.Context, id int64) error {
 		return err
 	}
 	s.cache.Delete(row.Code)
-	s.record(ctx, "dict.type.delete", id, map[string]any{"code": row.Code})
+	s.audit.RecordFor(ctx, "dict", "dict.type.delete", id, map[string]any{"code": row.Code})
 	return nil
 }
 
@@ -231,7 +230,7 @@ func (s *Service) CreateItem(ctx context.Context, typeID int64, input CreateItem
 	if input.Label == "" || input.Value == "" {
 		return 0, gerror.NewCode(consts.CodeValidationFailed, "字典标签和值不能为空")
 	}
-	if err = validateStatus(input.Status); err != nil {
+	if err = refdata.ValidateStatus(input.Status); err != nil {
 		return 0, err
 	}
 	count, err := dao.SysDictItem.Ctx(ctx).
@@ -261,7 +260,7 @@ func (s *Service) CreateItem(ctx context.Context, typeID int64, input CreateItem
 			Value:     input.Value,
 			Sort:      input.Sort,
 			TagColor:  input.TagColor,
-			IsDefault: boolInt(input.IsDefault),
+			IsDefault: refdata.BoolInt(input.IsDefault),
 			Status:    input.Status,
 			Remark:    input.Remark,
 		}).InsertAndGetId()
@@ -274,7 +273,7 @@ func (s *Service) CreateItem(ctx context.Context, typeID int64, input CreateItem
 		return 0, err
 	}
 	s.cache.Delete(dictType.Code)
-	s.record(ctx, "dict.item.create", id, map[string]any{"typeCode": dictType.Code, "value": input.Value})
+	s.audit.RecordFor(ctx, "dict", "dict.item.create", id, map[string]any{"typeCode": dictType.Code, "value": input.Value})
 	return id, nil
 }
 
@@ -291,7 +290,7 @@ func (s *Service) UpdateItem(ctx context.Context, id int64, input UpdateItemInpu
 	if input.Label == "" {
 		return gerror.NewCode(consts.CodeValidationFailed, "字典标签不能为空")
 	}
-	if err = validateStatus(input.Status); err != nil {
+	if err = refdata.ValidateStatus(input.Status); err != nil {
 		return err
 	}
 	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
@@ -311,7 +310,7 @@ func (s *Service) UpdateItem(ctx context.Context, id int64, input UpdateItemInpu
 				Label:     input.Label,
 				Sort:      input.Sort,
 				TagColor:  input.TagColor,
-				IsDefault: boolInt(input.IsDefault),
+				IsDefault: refdata.BoolInt(input.IsDefault),
 				Status:    input.Status,
 				Remark:    input.Remark,
 			}).Update()
@@ -321,7 +320,7 @@ func (s *Service) UpdateItem(ctx context.Context, id int64, input UpdateItemInpu
 		return err
 	}
 	s.cache.Delete(dictType.Code)
-	s.record(ctx, "dict.item.update", id, map[string]any{"typeCode": dictType.Code})
+	s.audit.RecordFor(ctx, "dict", "dict.item.update", id, map[string]any{"typeCode": dictType.Code})
 	return nil
 }
 
@@ -338,7 +337,7 @@ func (s *Service) DeleteItem(ctx context.Context, id int64) error {
 		return err
 	}
 	s.cache.Delete(dictType.Code)
-	s.record(ctx, "dict.item.delete", id, map[string]any{"typeCode": dictType.Code})
+	s.audit.RecordFor(ctx, "dict", "dict.item.delete", id, map[string]any{"typeCode": dictType.Code})
 	return nil
 }
 
@@ -399,67 +398,18 @@ func (s *Service) ensureItem(ctx context.Context, id int64) (*entity.SysDictItem
 	return &row, nil
 }
 
-func (s *Service) record(ctx context.Context, action string, id int64, detail any) {
-	actor, _ := reqctx.UserFrom(ctx)
-	if actor == nil || s.audit == nil {
-		return
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		ActorID:       actor.ID,
-		ActorUsername: actor.Username,
-		Action:        action,
-		Resource:      "dict",
-		ResourceID:    strconv.FormatInt(id, 10),
-		Result:        "success",
-		Detail:        detail,
-	})
-}
-
 func toTypeView(row entity.SysDictType) TypeView {
-	createdAt := ""
-	if row.CreatedAt != nil {
-		createdAt = row.CreatedAt.String()
-	}
+	createdAt := refdata.CreatedAt(row.CreatedAt)
 	return TypeView{
 		Id: row.Id, Code: row.Code, Name: row.Name, Status: row.Status, Remark: row.Remark, CreatedAt: createdAt,
 	}
 }
 
 func toItemView(row entity.SysDictItem) ItemView {
-	createdAt := ""
-	if row.CreatedAt != nil {
-		createdAt = row.CreatedAt.String()
-	}
+	createdAt := refdata.CreatedAt(row.CreatedAt)
 	return ItemView{
 		Id: row.Id, TypeId: row.TypeId, Label: row.Label, Value: row.Value, Sort: row.Sort,
 		TagColor: row.TagColor, IsDefault: row.IsDefault == 1, Status: row.Status,
 		Remark: row.Remark, CreatedAt: createdAt,
 	}
-}
-
-func normalizePage(page, pageSize int) (int, int) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	return page, pageSize
-}
-
-func validateStatus(status int) error {
-	if status != 0 && status != 1 {
-		return gerror.NewCode(consts.CodeValidationFailed, "非法状态")
-	}
-	return nil
-}
-
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }

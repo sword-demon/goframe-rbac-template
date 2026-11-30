@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -19,7 +18,6 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/scope"
 )
 
@@ -177,7 +175,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if err = s.policy.ReloadAfter(ctx, "role create"); err != nil {
 		return 0, err
 	}
-	s.record(ctx, "role.create", roleID, nil)
+	s.audit.RecordFor(ctx, "role", "role.create", roleID, nil)
 	return roleID, nil
 }
 
@@ -197,7 +195,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	}).Update(); err != nil {
 		return err
 	}
-	s.record(ctx, "role.update", id, nil)
+	s.audit.RecordFor(ctx, "role", "role.update", id, nil)
 	return nil
 }
 
@@ -238,7 +236,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err := s.policy.ReloadAfter(ctx, "role delete"); err != nil {
 		return err
 	}
-	s.record(ctx, "role.delete", id, nil)
+	s.audit.RecordFor(ctx, "role", "role.delete", id, nil)
 	return nil
 }
 
@@ -268,7 +266,7 @@ func (s *Service) SetPermissions(ctx context.Context, id int64, codes []string) 
 	if err := s.policy.ReloadAfter(ctx, "role permission update"); err != nil {
 		return err
 	}
-	s.record(ctx, "role.permissions", id, map[string]any{"count": len(codes)})
+	s.audit.RecordFor(ctx, "role", "role.permissions", id, map[string]any{"count": len(codes)})
 	return nil
 }
 
@@ -315,7 +313,7 @@ func (s *Service) SetDataScope(ctx context.Context, id int64, dataScopeType stri
 	if err != nil {
 		return err
 	}
-	s.record(ctx, "role.data_scope", id, map[string]any{"type": dataScopeType, "deptIds": deptIDs})
+	s.audit.RecordFor(ctx, "role", "role.data_scope", id, map[string]any{"type": dataScopeType, "deptIds": deptIDs})
 	return nil
 }
 
@@ -347,22 +345,6 @@ func (s *Service) ensureDepts(ctx context.Context, ids []int64) error {
 		return gerror.NewCode(consts.CodeValidationFailed, "包含不存在的部门")
 	}
 	return nil
-}
-
-func (s *Service) record(ctx context.Context, action string, id int64, detail any) {
-	actor, _ := reqctx.UserFrom(ctx)
-	if actor == nil || s.audit == nil {
-		return
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		ActorID:       actor.ID,
-		ActorUsername: actor.Username,
-		Action:        action,
-		Resource:      "role",
-		ResourceID:    strconv.FormatInt(id, 10),
-		Result:        "success",
-		Detail:        detail,
-	})
 }
 
 func validDataScope(value string) bool {

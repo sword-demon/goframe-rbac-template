@@ -343,6 +343,17 @@ func TestRankPostAndUserAssignment(t *testing.T) {
 	})
 	expect(t, res, http.StatusOK, "OK")
 
+	// Re-sending the current assignments is a no-op: links are not rewritten and
+	// no user.posts audit event is recorded.
+	postsAudits := dbCount(t, "SELECT COUNT(*) FROM sys_audit_log WHERE action = 'user.posts'")
+	res = admin.do(t, "PUT", fmt.Sprintf("/api/v1/users/%d", userID), map[string]any{
+		"rankId": rankID, "postIds": []int64{postID},
+	})
+	expect(t, res, http.StatusOK, "OK")
+	if got := dbCount(t, "SELECT COUNT(*) FROM sys_audit_log WHERE action = 'user.posts'"); got != postsAudits {
+		t.Fatalf("unchanged assignment recorded an audit event: %d -> %d", postsAudits, got)
+	}
+
 	res = admin.do(t, "GET", "/api/v1/ranks/options", nil)
 	expect(t, res, http.StatusOK, "OK")
 	options := decodeData[struct {

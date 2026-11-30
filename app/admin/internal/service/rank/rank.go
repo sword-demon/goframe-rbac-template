@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -15,7 +14,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/refdata"
 )
 
 type View struct {
@@ -65,7 +64,7 @@ func New(auditService *audit.Service) *Service {
 }
 
 func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error) {
-	query.Page, query.PageSize = normalizePage(query.Page, query.PageSize)
+	query.Page, query.PageSize = refdata.NormalizePage(query.Page, query.PageSize)
 	model := dao.SysRank.Ctx(ctx)
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
@@ -98,7 +97,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if input.Code == "" || input.Name == "" {
 		return 0, gerror.NewCode(consts.CodeValidationFailed, "职级编码和名称不能为空")
 	}
-	if err := validateStatus(input.Status); err != nil {
+	if err := refdata.ValidateStatus(input.Status); err != nil {
 		return 0, err
 	}
 	count, err := dao.SysRank.Ctx(ctx).Where(dao.SysRank.Columns().Code, input.Code).Count()
@@ -117,7 +116,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		}
 		return 0, err
 	}
-	s.record(ctx, "rank.create", id, map[string]any{"code": input.Code})
+	s.audit.RecordFor(ctx, "rank", "rank.create", id, map[string]any{"code": input.Code})
 	return id, nil
 }
 
@@ -129,7 +128,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	if input.Name == "" {
 		return gerror.NewCode(consts.CodeValidationFailed, "职级名称不能为空")
 	}
-	if err := validateStatus(input.Status); err != nil {
+	if err := refdata.ValidateStatus(input.Status); err != nil {
 		return err
 	}
 	if _, err := dao.SysRank.Ctx(ctx).Where(dao.SysRank.Columns().Id, id).Data(do.SysRank{
@@ -137,7 +136,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	}).Update(); err != nil {
 		return err
 	}
-	s.record(ctx, "rank.update", id, nil)
+	s.audit.RecordFor(ctx, "rank", "rank.update", id, nil)
 	return nil
 }
 
@@ -155,7 +154,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if _, err = dao.SysRank.Ctx(ctx).Where(dao.SysRank.Columns().Id, id).Delete(); err != nil {
 		return err
 	}
-	s.record(ctx, "rank.delete", id, nil)
+	s.audit.RecordFor(ctx, "rank", "rank.delete", id, nil)
 	return nil
 }
 
@@ -186,49 +185,10 @@ func (s *Service) ensureExists(ctx context.Context, id int64) (*entity.SysRank, 
 	return &row, nil
 }
 
-func (s *Service) record(ctx context.Context, action string, id int64, detail any) {
-	actor, _ := reqctx.UserFrom(ctx)
-	if actor == nil || s.audit == nil {
-		return
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		ActorID:       actor.ID,
-		ActorUsername: actor.Username,
-		Action:        action,
-		Resource:      "rank",
-		ResourceID:    strconv.FormatInt(id, 10),
-		Result:        "success",
-		Detail:        detail,
-	})
-}
-
 func toView(row entity.SysRank) View {
-	createdAt := ""
-	if row.CreatedAt != nil {
-		createdAt = row.CreatedAt.String()
-	}
+	createdAt := refdata.CreatedAt(row.CreatedAt)
 	return View{
 		Id: row.Id, Code: row.Code, Name: row.Name, Sort: row.Sort,
 		Status: row.Status, Remark: row.Remark, CreatedAt: createdAt,
 	}
-}
-
-func normalizePage(page, pageSize int) (int, int) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	return page, pageSize
-}
-
-func validateStatus(status int) error {
-	if status != 0 && status != 1 {
-		return gerror.NewCode(consts.CodeValidationFailed, "非法状态")
-	}
-	return nil
 }

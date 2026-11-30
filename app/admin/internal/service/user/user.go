@@ -274,7 +274,10 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 			return err
 		}
 	}
-	var postIDs []int64
+	var (
+		postIDs      []int64
+		postsChanged bool
+	)
 	if input.PostIDs != nil {
 		currentPosts, postErr := s.currentPostIDs(ctx, id)
 		if postErr != nil {
@@ -284,6 +287,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 		if err != nil {
 			return err
 		}
+		postsChanged = !samePostIDs(currentPosts, postIDs)
 	}
 	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 		if profileChanged || input.RankID != nil {
@@ -305,7 +309,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 				return err
 			}
 		}
-		if input.PostIDs != nil {
+		if postsChanged {
 			if _, err := tx.Model(dao.SysUserPost.Table()).
 				Where(dao.SysUserPost.Columns().UserId, id).
 				Delete(); err != nil {
@@ -331,7 +335,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	if input.RankID != nil && *input.RankID != current.RankId {
 		s.recordChange(ctx, "user.rank", id, map[string]any{"rankId": *input.RankID})
 	}
-	if input.PostIDs != nil {
+	if postsChanged {
 		s.recordChange(ctx, "user.posts", id, map[string]any{"postIds": postIDs})
 	}
 	return nil
@@ -675,6 +679,20 @@ func (s *Service) currentPostIDs(ctx context.Context, userID int64) (map[int64]b
 		current[link.PostId] = true
 	}
 	return current, nil
+}
+
+// samePostIDs reports whether the requested posts equal the current links, so
+// an unchanged assignment writes nothing and records no audit event.
+func samePostIDs(current map[int64]bool, next []int64) bool {
+	if len(current) != len(next) {
+		return false
+	}
+	for _, id := range next {
+		if !current[id] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) ensureRankAssignable(ctx context.Context, rankID, currentID int64) error {

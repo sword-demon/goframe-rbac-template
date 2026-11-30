@@ -37,7 +37,8 @@ export interface MenuNode {
   children?: MenuNode[]
 }
 
-export interface PostOption {
+/** Option row shared by rank and post options and by user assignment lists. */
+export interface ReferenceOption {
   id: number
   code: string
   name: string
@@ -56,7 +57,7 @@ export interface UserItem {
   rankId: number
   rankName: string
   postIds: number[]
-  posts: PostOption[]
+  posts: ReferenceOption[]
   createdAt: string
 }
 
@@ -124,12 +125,6 @@ export interface PostItem {
   status: number
   remark: string
   createdAt: string
-}
-
-export interface ReferenceOption {
-  id: number
-  code: string
-  name: string
 }
 
 export interface RegionItem {

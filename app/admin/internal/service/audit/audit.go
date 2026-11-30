@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -42,6 +43,25 @@ type Service struct {
 
 func New(scopeService *scope.Service) *Service {
 	return &Service{scope: scopeService}
+}
+
+// RecordFor records a successful action by the request's authenticated actor.
+// Requests without an actor, or a nil service, are ignored: management
+// endpoints always run behind auth, so a missing actor means nothing to audit.
+func (s *Service) RecordFor(ctx context.Context, resource, action string, id int64, detail any) {
+	actor, _ := reqctx.UserFrom(ctx)
+	if actor == nil || s == nil {
+		return
+	}
+	_ = s.Record(ctx, Event{
+		ActorID:       actor.ID,
+		ActorUsername: actor.Username,
+		Action:        action,
+		Resource:      resource,
+		ResourceID:    strconv.FormatInt(id, 10),
+		Result:        "success",
+		Detail:        detail,
+	})
 }
 
 func (s *Service) Record(ctx context.Context, event Event) error {

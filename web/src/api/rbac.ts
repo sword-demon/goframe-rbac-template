@@ -4,7 +4,6 @@ import type {
   ConfigItem,
   DeptNode,
   DictItem,
-  DictLookup,
   DictTypeItem,
   PermissionNode,
   PostItem,
@@ -138,9 +137,6 @@ export const dictApi = {
   },
   remove(id: number) {
     return http.delete<never, Record<string, never>>(`/dicts/${id}`)
-  },
-  lookup(code: string) {
-    return http.get<never, DictLookup>(`/dicts/${encodeURIComponent(code)}`)
   },
   items(typeId: number) {
     return http.get<never, { list: DictItem[] }>(`/dicts/${typeId}/items`)

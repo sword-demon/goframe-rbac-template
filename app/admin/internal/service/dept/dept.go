@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
 )
 
 type Node struct {
@@ -105,7 +103,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		}
 		return 0, err
 	}
-	s.record(ctx, "dept.create", id, nil)
+	s.audit.RecordFor(ctx, "dept", "dept.create", id, nil)
 	return id, nil
 }
 
@@ -120,7 +118,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	}).Update(); err != nil {
 		return err
 	}
-	s.record(ctx, "dept.update", id, nil)
+	s.audit.RecordFor(ctx, "dept", "dept.update", id, nil)
 	return nil
 }
 
@@ -145,7 +143,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if _, err = dao.SysDept.Ctx(ctx).Where(dao.SysDept.Columns().Id, id).Delete(); err != nil {
 		return err
 	}
-	s.record(ctx, "dept.delete", id, nil)
+	s.audit.RecordFor(ctx, "dept", "dept.delete", id, nil)
 	return nil
 }
 
@@ -178,7 +176,7 @@ func (s *Service) Move(ctx context.Context, id, parentID int64) error {
 	if _, err := dao.SysDept.Ctx(ctx).Where(dao.SysDept.Columns().Id, id).Data(do.SysDept{ParentId: parentID}).Update(); err != nil {
 		return err
 	}
-	s.record(ctx, "dept.move", id, map[string]any{"parentId": parentID})
+	s.audit.RecordFor(ctx, "dept", "dept.move", id, map[string]any{"parentId": parentID})
 	return nil
 }
 
@@ -191,20 +189,4 @@ func (s *Service) ensureExists(ctx context.Context, id int64) error {
 		return gerror.NewCode(consts.CodeNotFound, "部门不存在")
 	}
 	return nil
-}
-
-func (s *Service) record(ctx context.Context, action string, id int64, detail any) {
-	actor, _ := reqctx.UserFrom(ctx)
-	if actor == nil || s.audit == nil {
-		return
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		ActorID:       actor.ID,
-		ActorUsername: actor.Username,
-		Action:        action,
-		Resource:      "dept",
-		ResourceID:    strconv.FormatInt(id, 10),
-		Result:        "success",
-		Detail:        detail,
-	})
 }

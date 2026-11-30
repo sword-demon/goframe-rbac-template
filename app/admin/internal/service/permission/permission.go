@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
 )
 
 type Node struct {
@@ -113,7 +111,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		}
 		return 0, err
 	}
-	s.record(ctx, "permission.create", id, nil)
+	s.audit.RecordFor(ctx, "permission", "permission.create", id, nil)
 	return id, nil
 }
 
@@ -149,7 +147,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	}).Update(); err != nil {
 		return err
 	}
-	s.record(ctx, "permission.update", id, nil)
+	s.audit.RecordFor(ctx, "permission", "permission.update", id, nil)
 	return nil
 }
 
@@ -184,7 +182,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if _, err = dao.SysPermission.Ctx(ctx).Where(dao.SysPermission.Columns().Id, id).Delete(); err != nil {
 		return err
 	}
-	s.record(ctx, "permission.delete", id, nil)
+	s.audit.RecordFor(ctx, "permission", "permission.delete", id, nil)
 	return nil
 }
 
@@ -267,22 +265,6 @@ func (s *Service) ensureExists(ctx context.Context, id int64) error {
 		return gerror.NewCode(consts.CodeNotFound, "父权限不存在")
 	}
 	return nil
-}
-
-func (s *Service) record(ctx context.Context, action string, id int64, detail any) {
-	actor, _ := reqctx.UserFrom(ctx)
-	if actor == nil || s.audit == nil {
-		return
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		ActorID:       actor.ID,
-		ActorUsername: actor.Username,
-		Action:        action,
-		Resource:      "permission",
-		ResourceID:    strconv.FormatInt(id, 10),
-		Result:        "success",
-		Detail:        detail,
-	})
 }
 
 func validType(value string) bool {

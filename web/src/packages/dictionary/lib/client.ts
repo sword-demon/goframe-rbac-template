@@ -33,14 +33,14 @@ export function createDictionaryClient(
     return pending
   }
 
-  return {
+  const client: DictionaryClient = {
     load,
     async items(code) {
       const lookup = await load(code)
       return lookup.items
     },
     async label(code, value, fallback) {
-      const items = await this.items(code)
+      const items = await client.items(code)
       return (
         items.find((item) => item.value === value)?.label ?? fallback ?? value
       )
@@ -53,4 +53,5 @@ export function createDictionaryClient(
       cache.delete(code)
     },
   }
+  return client
 }
