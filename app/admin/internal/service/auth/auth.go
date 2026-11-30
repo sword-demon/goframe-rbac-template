@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -30,6 +31,11 @@ const (
 	bcryptCost       = 12
 	loginMaxFailures = 5
 	loginWindow      = 15 * time.Minute
+
+	auditActionLogin      = "auth.login"
+	auditResultSuccess    = "success"
+	auditResultFailure    = "failure"
+	reasonInvalidPassword = "invalid password"
 )
 
 type Service struct {
@@ -115,8 +121,8 @@ func (s *Service) Login(ctx context.Context, username, password, deviceName stri
 		_ = s.audit.Record(ctx, audit.Event{
 			ActorID:       user.Id,
 			ActorUsername: user.Username,
-			Action:        "auth.login",
-			Result:        "success",
+			Action:        auditActionLogin,
+			Result:        auditResultSuccess,
 		})
 	}
 	return &LoginResult{Pair: pair, User: &user}, nil
@@ -136,13 +142,7 @@ func (s *Service) recordPasswordFailure(ctx context.Context, userID int64) (bool
 			locked = true
 			return nil
 		}
-		recent, err := tx.Model(dao.SysAuditLog.Table()).
-			Where(dao.SysAuditLog.Columns().ActorId, userID).
-			Where(dao.SysAuditLog.Columns().Action, "auth.login").
-			Where(dao.SysAuditLog.Columns().Result, "failure").
-			Where("JSON_UNQUOTE(JSON_EXTRACT(detail, '$.reason')) = ?", "invalid password").
-			WhereGT(dao.SysAuditLog.Columns().CreatedAt, gtime.NewFromTime(time.Now().UTC().Add(-loginWindow))).
-			Where("id > (SELECT COALESCE(MAX(id), 0) FROM sys_audit_log WHERE actor_id = ? AND action = ? AND result = ?)", userID, "auth.login", "success").Count()
+		recent, err := recentInvalidPasswordFailures(ctx, tx, userID)
 		if err != nil {
 			return err
 		}
@@ -165,14 +165,57 @@ func (s *Service) recordPasswordFailure(ctx context.Context, userID int64) (bool
 			return gerror.NewCode(consts.CodeInternalError, "登录审计未初始化")
 		}
 		return s.audit.Record(ctx, audit.Event{
-			ActorID: userID, ActorUsername: user.Username, Action: "auth.login", Result: "failure",
-			Detail: map[string]string{"reason": "invalid password"},
+			ActorID: userID, ActorUsername: user.Username, Action: auditActionLogin, Result: auditResultFailure,
+			Detail: map[string]string{"reason": reasonInvalidPassword},
 		})
 	})
 	if err != nil {
 		return false, gerror.WrapCode(consts.CodeDatabaseError, err, "记录登录失败窗口失败")
 	}
 	return locked, nil
+}
+
+// recentInvalidPasswordFailures counts invalid-password audit rows recorded
+// after the user's last successful login and inside the failure window. The
+// JSON detail is parsed in Go so the query stays portable across MySQL and
+// PostgreSQL (ADR-0017).
+func recentInvalidPasswordFailures(ctx context.Context, tx gdb.TX, userID int64) (int, error) {
+	lastSuccessID, err := loginAudits(tx, userID).
+		Where(dao.SysAuditLog.Columns().Result, auditResultSuccess).
+		Fields(gdb.Raw("COALESCE(MAX(" + dao.SysAuditLog.Columns().Id + "), 0)")).
+		Value()
+	if err != nil {
+		return 0, err
+	}
+	var rows []entity.SysAuditLog
+	if err = loginAudits(tx, userID).
+		Where(dao.SysAuditLog.Columns().Result, auditResultFailure).
+		WhereGT(dao.SysAuditLog.Columns().Id, lastSuccessID.Int64()).
+		WhereGT(dao.SysAuditLog.Columns().CreatedAt, gtime.NewFromTime(time.Now().UTC().Add(-loginWindow))).
+		Fields(dao.SysAuditLog.Columns().Detail).
+		Scan(&rows); err != nil {
+		return 0, err
+	}
+	return countInvalidPasswordFailures(rows), nil
+}
+
+func loginAudits(tx gdb.TX, userID int64) *gdb.Model {
+	return tx.Model(dao.SysAuditLog.Table()).
+		Where(dao.SysAuditLog.Columns().ActorId, userID).
+		Where(dao.SysAuditLog.Columns().Action, auditActionLogin)
+}
+
+func countInvalidPasswordFailures(rows []entity.SysAuditLog) int {
+	count := 0
+	for _, row := range rows {
+		var detail struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal([]byte(row.Detail), &detail) == nil && detail.Reason == reasonInvalidPassword {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (*token.Pair, *entity.SysUser, error) {
@@ -293,8 +336,8 @@ func (s *Service) recordFailure(ctx context.Context, actorID int64, username, re
 	_ = s.audit.Record(ctx, audit.Event{
 		ActorID:       actorID,
 		ActorUsername: username,
-		Action:        "auth.login",
-		Result:        "failure",
+		Action:        auditActionLogin,
+		Result:        auditResultFailure,
 		Detail:        map[string]string{"reason": reason},
 	})
 }

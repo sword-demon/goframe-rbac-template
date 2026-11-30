@@ -3,10 +3,13 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"testing"
+
+	"github.com/gogf/gf/v2/frame/g"
 
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
 )
@@ -152,11 +155,36 @@ func TestNonSuperAdminCannotManageAuthz(t *testing.T) {
 	if got := dbCount(t, "SELECT COUNT(*) FROM sys_audit_log WHERE actor_id = ? AND action = 'authz.deny' AND resource = ? AND result = 'failure'", userID, policy.SuperAdminRole); got != int64(len(attempts)) {
 		t.Fatalf("super-admin denial audit rows = %d, want %d", got, len(attempts))
 	}
-	if got := dbCount(t, "SELECT COUNT(*) FROM sys_audit_log WHERE actor_id = ? AND action = 'authz.deny' AND resource = ? AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.path')) <> ''", userID, policy.SuperAdminRole); got != int64(len(attempts)) {
-		t.Fatalf("super-admin denial audit rows with request path = %d, want %d", got, len(attempts))
+	details, err := g.DB().Model("sys_audit_log").
+		Fields("detail").
+		Where("actor_id", userID).
+		Where("action", "authz.deny").
+		Where("resource", policy.SuperAdminRole).
+		Array()
+	if err != nil {
+		t.Fatalf("read denial audit details: %v", err)
 	}
-	if got := dbCount(t, "SELECT COUNT(*) FROM sys_audit_log WHERE actor_id = ? AND action = 'authz.deny' AND resource = ? AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.resourceType')) = 'role'", userID, policy.SuperAdminRole); got != int64(len(attempts)) {
-		t.Fatalf("super-admin denial audit rows with role resource type = %d, want %d", got, len(attempts))
+	withPath, withRoleType := 0, 0
+	for _, raw := range details {
+		var detail struct {
+			Path         string `json:"path"`
+			ResourceType string `json:"resourceType"`
+		}
+		if json.Unmarshal([]byte(raw.String()), &detail) != nil {
+			continue
+		}
+		if detail.Path != "" {
+			withPath++
+		}
+		if detail.ResourceType == "role" {
+			withRoleType++
+		}
+	}
+	if withPath != len(attempts) {
+		t.Fatalf("super-admin denial audit rows with request path = %d, want %d", withPath, len(attempts))
+	}
+	if withRoleType != len(attempts) {
+		t.Fatalf("super-admin denial audit rows with role resource type = %d, want %d", withRoleType, len(attempts))
 	}
 	if roles := meRoles(t, user); slices.Contains(roles, policy.SuperAdminRole) {
 		t.Fatalf("normal user unexpectedly has super_admin role: %v", roles)
