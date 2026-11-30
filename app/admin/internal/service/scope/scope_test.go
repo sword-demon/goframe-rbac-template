@@ -5,46 +5,38 @@ import (
 	"testing"
 )
 
-func TestMergeRoleScopesUnionsDepartments(t *testing.T) {
-	got := mergeRoleScopes(
-		[]roleScopeInput{
-			{Type: TypeDept, DeptIDs: []int64{1, 2}},
-			{Type: TypeCustomDepts, DeptIDs: []int64{2, 3}},
+func TestUnionRoleGrantsUnionsDepartments(t *testing.T) {
+	got := unionRoleGrants(42,
+		[]roleGrant{
+			{DeptIDs: []int64{2, 1}},
+			{DeptIDs: []int64{2, 3}},
 		},
 	)
 
 	if got.Type != TypeDept {
 		t.Fatalf("type = %q, want %q", got.Type, TypeDept)
 	}
-	want := []int64{1, 2, 3}
-	slices.Sort(got.DeptIDs)
-	if !slices.Equal(got.DeptIDs, want) {
+	if got.UserID != 42 {
+		t.Fatalf("user id = %d, want 42", got.UserID)
+	}
+	if want := []int64{1, 2, 3}; !slices.Equal(got.DeptIDs, want) {
+		t.Fatalf("dept ids = %v, want %v (sorted and deduplicated)", got.DeptIDs, want)
+	}
+}
+
+func TestUnionRoleGrantsDeduplicatesDepartmentIDs(t *testing.T) {
+	got := unionRoleGrants(1, []roleGrant{{DeptIDs: []int64{3, 1, 3}}})
+
+	if want := []int64{1, 3}; !slices.Equal(got.DeptIDs, want) {
 		t.Fatalf("dept ids = %v, want %v", got.DeptIDs, want)
 	}
 }
 
-func TestMergeRoleScopesAllWinsOverEverything(t *testing.T) {
-	got := mergeRoleScopes(
-		[]roleScopeInput{
-			{Type: TypeSelf},
-			{Type: TypeAll},
-			{Type: TypeDept, DeptIDs: []int64{1}},
-		},
-	)
-
-	if got.Type != TypeAll {
-		t.Fatalf("type = %q, want %q", got.Type, TypeAll)
-	}
-	if len(got.DeptIDs) != 0 {
-		t.Fatalf("dept ids = %v, want empty for ALL", got.DeptIDs)
-	}
-}
-
-func TestMergeRoleScopesSelfUnionKeepsDeptRows(t *testing.T) {
-	got := mergeRoleScopes(
-		[]roleScopeInput{
-			{Type: TypeSelf},
-			{Type: TypeDept, DeptIDs: []int64{7}},
+func TestUnionRoleGrantsSelfUnionKeepsDeptRows(t *testing.T) {
+	got := unionRoleGrants(7,
+		[]roleGrant{
+			{Self: true},
+			{DeptIDs: []int64{7}},
 		},
 	)
 
@@ -59,8 +51,8 @@ func TestMergeRoleScopesSelfUnionKeepsDeptRows(t *testing.T) {
 	}
 }
 
-func TestMergeRoleScopesWithoutAnyGrantIsEmpty(t *testing.T) {
-	got := mergeRoleScopes(nil)
+func TestUnionRoleGrantsWithoutAnyGrantIsEmpty(t *testing.T) {
+	got := unionRoleGrants(9, nil)
 
 	if got.Type != TypeDept {
 		t.Fatalf("type = %q, want %q (deny by default)", got.Type, TypeDept)
@@ -70,17 +62,34 @@ func TestMergeRoleScopesWithoutAnyGrantIsEmpty(t *testing.T) {
 	}
 }
 
-func TestMergeRoleScopesDeptAndChildrenUsesGivenDepts(t *testing.T) {
-	got := mergeRoleScopes(
-		[]roleScopeInput{{Type: TypeDeptAndChildren, DeptIDs: []int64{1, 4, 9}}},
-	)
+func TestUnionRoleGrantsDepartmentGrantWithoutDeptsDeniesRows(t *testing.T) {
+	got := unionRoleGrants(9, []roleGrant{{}})
 
 	if got.Type != TypeDept {
 		t.Fatalf("type = %q, want %q", got.Type, TypeDept)
 	}
-	want := []int64{1, 4, 9}
-	slices.Sort(got.DeptIDs)
-	if !slices.Equal(got.DeptIDs, want) {
-		t.Fatalf("dept ids = %v, want %v", got.DeptIDs, want)
+	if len(got.DeptIDs) != 0 || got.IncludeSelf {
+		t.Fatalf("scope = %+v, want empty department scope", got)
+	}
+}
+
+func TestUnionRoleGrantsSelfOnlyKeepsSelfMode(t *testing.T) {
+	for name, grants := range map[string][]roleGrant{
+		"self grant":        {{Self: true}},
+		"self plus no dept": {{Self: true}, {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := unionRoleGrants(11, grants)
+
+			if got.Type != TypeSelf {
+				t.Fatalf("type = %q, want %q", got.Type, TypeSelf)
+			}
+			if !got.IncludeSelf {
+				t.Fatal("self scope should mark IncludeSelf")
+			}
+			if len(got.DeptIDs) != 0 {
+				t.Fatalf("dept ids = %v, want empty", got.DeptIDs)
+			}
+		})
 	}
 }

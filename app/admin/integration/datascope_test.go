@@ -55,11 +55,13 @@ func TestDataScopeUserAndAuditMatrix(t *testing.T) {
 		{"self_plus_dept", "self_dept", targetNames("a", "ab")},
 		{"self_plus_children", "self_children", targetNames("a", "a_child", "a_grandchild", "ab")},
 		{"dept_plus_custom", "dept_custom", targetNames("a", "b", "b_child", "ab")},
+		{"all_plus_dept", "all_dept", targetNames("a", "a_child", "a_grandchild", "b", "b_child", "ab")},
 		{"self_plus_dept_no_dept", "self_no_dept", nil},
 		{"multi_dept", "multi_dept", targetNames("a", "b", "ab")},
 		{"no_dept", "no_dept", nil},
 		{"no_dept_custom", "no_dept_custom", nil},
 		{"no_dept_children", "no_dept_children", nil},
+		{"inactive_all", "inactive_all", nil},
 	}
 	for _, tc := range userCases {
 		t.Run("users/"+tc.name, func(t *testing.T) {
@@ -92,11 +94,13 @@ func TestDataScopeUserAndAuditMatrix(t *testing.T) {
 		{"self_plus_dept", "self_dept", targetIDs("a", "ab"), targetIDs("a_child", "b", "b_child")},
 		{"self_plus_children", "self_children", targetIDs("a", "a_child", "a_grandchild", "ab"), targetIDs("b", "b_child")},
 		{"dept_plus_custom", "dept_custom", targetIDs("a", "b", "b_child", "ab"), targetIDs("a_child")},
+		{"all_plus_dept", "all_dept", targetIDs("a", "a_child", "a_grandchild", "b", "b_child", "ab"), nil},
 		{"self_plus_dept_no_dept", "self_no_dept", nil, targetIDs("a", "a_child", "b", "b_child", "ab")},
 		{"multi_dept", "multi_dept", targetIDs("a", "b", "ab"), targetIDs("a_child", "b_child")},
 		{"no_dept", "no_dept", nil, targetIDs("a", "a_child", "a_grandchild", "b", "b_child", "ab")},
 		{"no_dept_custom", "no_dept_custom", nil, targetIDs("a", "a_child", "a_grandchild", "b", "b_child", "ab")},
 		{"no_dept_children", "no_dept_children", nil, targetIDs("a", "a_child", "a_grandchild", "b", "b_child", "ab")},
+		{"inactive_all", "inactive_all", nil, targetIDs("a", "a_child", "a_grandchild", "b", "b_child", "ab")},
 	}
 	for _, tc := range auditCases {
 		t.Run("audit/"+tc.name, func(t *testing.T) {
@@ -265,6 +269,7 @@ func newDataScopeFixture(t *testing.T) *dataScopeFixture {
 		"custom":         createRoleWithScope(t, admin, uniqueCode("role_custom"), permissions, "CUSTOM_DEPTS", []int64{f.depts["b"], f.depts["b_child"]}),
 		"custom_empty":   createRoleWithScope(t, admin, uniqueCode("role_custom_empty"), permissions, "CUSTOM_DEPTS", nil),
 		"children_empty": createRoleWithScope(t, admin, uniqueCode("role_children_empty"), permissions, "DEPT_AND_CHILDREN", nil),
+		"all_disabled":   createRoleWithScopeStatus(t, admin, uniqueCode("role_all_disabled"), permissions, "ALL", nil, 0),
 	}
 	roleCode := func(name string) string {
 		return dbValue(t, "SELECT code FROM sys_role WHERE id = ?", roles[name]).String()
@@ -302,12 +307,14 @@ func newDataScopeFixture(t *testing.T) *dataScopeFixture {
 		{"self_dept", []int64{f.depts["a"]}, []string{roleCode("self"), roleCode("dept")}},
 		{"self_children", []int64{f.depts["a"]}, []string{roleCode("self"), roleCode("children")}},
 		{"dept_custom", []int64{f.depts["a"]}, []string{roleCode("dept"), roleCode("custom")}},
+		{"all_dept", []int64{f.depts["a"]}, []string{roleCode("all"), roleCode("dept")}},
 		{"self_no_dept", nil, []string{roleCode("self"), roleCode("dept")}},
 		{"multi_dept", []int64{f.depts["a"], f.depts["b"]}, []string{roleCode("dept")}},
 		{"children_b", []int64{f.depts["b"]}, []string{roleCode("children")}},
 		{"no_dept", nil, []string{roleCode("dept")}},
 		{"no_dept_custom", nil, []string{roleCode("custom_empty")}},
 		{"no_dept_children", nil, []string{roleCode("children_empty")}},
+		{"inactive_all", []int64{f.depts["a"]}, []string{roleCode("all_disabled")}},
 	}
 	for _, actor := range actors {
 		username := f.actorPrefix + "_" + actor.key
@@ -327,8 +334,13 @@ func createDept(t *testing.T, admin *session, parentID int64, code string) int64
 
 func createRoleWithScope(t *testing.T, admin *session, code string, permissions []string, dataScope string, deptIDs []int64) int64 {
 	t.Helper()
+	return createRoleWithScopeStatus(t, admin, code, permissions, dataScope, deptIDs, 1)
+}
+
+func createRoleWithScopeStatus(t *testing.T, admin *session, code string, permissions []string, dataScope string, deptIDs []int64, status int) int64 {
+	t.Helper()
 	return createEntityID(t, admin, "/api/v1/roles", "role "+code, map[string]any{
-		"code": code, "name": "IT " + code, "description": "", "status": 1,
+		"code": code, "name": "IT " + code, "description": "", "status": status,
 		"dataScopeType": dataScope, "deptIds": deptIDs, "permissionCodes": permissions,
 	})
 }
