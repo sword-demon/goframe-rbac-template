@@ -13,9 +13,18 @@ import (
 )
 
 var (
-	policyService *policy.Service
-	auditService  *audit.Service
+	policyService policyChecker
+	auditService  auditRecorder
 )
+
+type policyChecker interface {
+	Enforce(ctx context.Context, userID int64, permissionCode string) (bool, error)
+	HasRole(ctx context.Context, userID int64, roleCode string) (bool, error)
+}
+
+type auditRecorder interface {
+	Record(ctx context.Context, event audit.Event) error
+}
 
 func Init(p *policy.Service, a *audit.Service) {
 	policyService = p
@@ -23,9 +32,9 @@ func Init(p *policy.Service, a *audit.Service) {
 }
 
 func Can(ctx context.Context, permissionCode string) (bool, error) {
-	user, ok := reqctx.UserFrom(ctx)
-	if !ok {
-		return false, gerror.NewCode(consts.CodeTokenInvalid)
+	user, err := currentUser(ctx)
+	if err != nil {
+		return false, err
 	}
 	if policyService == nil {
 		return false, gerror.NewCode(consts.CodeInternalError, "权限服务未初始化")
@@ -41,14 +50,13 @@ func Require(ctx context.Context, permissionCode string) error {
 	if allowed {
 		return nil
 	}
-	recordDenial(ctx, permissionCode)
+	recordDenial(ctx, permissionCode, "permission")
 	g.Log().Warningf(ctx, "permission denied: user=%d code=%s", userID(ctx), permissionCode)
 	return gerror.NewCode(consts.CodeForbidden)
 }
 
-func IsSuperAdmin(ctx context.Context) bool {
-	has, err := checkSuperAdmin(ctx)
-	return err == nil && has
+func IsSuperAdmin(ctx context.Context) (bool, error) {
+	return checkSuperAdmin(ctx)
 }
 
 func RequireSuperAdmin(ctx context.Context) error {
@@ -59,15 +67,15 @@ func RequireSuperAdmin(ctx context.Context) error {
 	if has {
 		return nil
 	}
-	recordDenial(ctx, policy.SuperAdminRole)
+	recordDenial(ctx, policy.SuperAdminRole, "role")
 	g.Log().Warningf(ctx, "super admin required: user=%d", userID(ctx))
 	return gerror.NewCode(consts.CodeForbidden, "仅超级管理员可执行该操作")
 }
 
 func checkSuperAdmin(ctx context.Context) (bool, error) {
-	user, ok := reqctx.UserFrom(ctx)
-	if !ok {
-		return false, gerror.NewCode(consts.CodeTokenInvalid)
+	user, err := currentUser(ctx)
+	if err != nil {
+		return false, err
 	}
 	if policyService == nil {
 		return false, gerror.NewCode(consts.CodeInternalError, "权限服务未初始化")
@@ -75,21 +83,31 @@ func checkSuperAdmin(ctx context.Context) (bool, error) {
 	return policyService.HasRole(ctx, user.ID, policy.SuperAdminRole)
 }
 
-func recordDenial(ctx context.Context, resource string) {
+func currentUser(ctx context.Context) (*reqctx.User, error) {
+	user, ok := reqctx.UserFrom(ctx)
+	if !ok {
+		return nil, gerror.NewCode(consts.CodeTokenInvalid)
+	}
+	return user, nil
+}
+
+func recordDenial(ctx context.Context, resource, resourceType string) {
 	if user, ok := reqctx.UserFrom(ctx); ok && auditService != nil {
-		detail := map[string]string{}
+		detail := map[string]string{"resourceType": resourceType}
 		if request := g.RequestFromCtx(ctx); request != nil {
 			detail["method"] = request.Method
 			detail["path"] = request.URL.Path
 		}
-		_ = auditService.Record(ctx, audit.Event{
+		if err := auditService.Record(ctx, audit.Event{
 			ActorID:       user.ID,
 			ActorUsername: user.Username,
 			Action:        "authz.deny",
 			Resource:      resource,
 			Result:        "failure",
 			Detail:        detail,
-		})
+		}); err != nil {
+			g.Log().Errorf(ctx, "write authorization denial audit: %v", err)
+		}
 	}
 }
 

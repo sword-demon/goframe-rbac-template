@@ -218,3 +218,13 @@ func (s *Service) Reload(ctx context.Context) error {
 	}
 	return nil
 }
+
+// ReloadAfter applies persisted policy changes to the in-memory enforcer.
+// The database change is already committed when this runs; a failure means
+// the API should surface a potentially stale authorization state.
+func (s *Service) ReloadAfter(ctx context.Context, operation string) error {
+	if err := s.Reload(ctx); err != nil {
+		return gerror.Wrapf(err, "reload policy after %s", operation)
+	}
+	return nil
+}

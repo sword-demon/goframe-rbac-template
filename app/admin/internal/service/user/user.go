@@ -198,8 +198,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	if err != nil {
 		return 0, gerror.NewCode(consts.CodeConflict, "创建用户失败")
 	}
-	if err := s.policy.Reload(ctx); err != nil {
-		return 0, gerror.Wrap(err, "reload policy after user create")
+	if err := s.policy.ReloadAfter(ctx, "user create"); err != nil {
+		return 0, err
 	}
 	s.recordChange(ctx, "user.create", userID, nil)
 	return userID, nil
@@ -263,10 +263,10 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.policy.Reload(ctx); err != nil {
-		return gerror.Wrap(err, "reload policy after user delete")
-	}
 	_ = s.tokens.RevokeAllForUser(ctx, id)
+	if err := s.policy.ReloadAfter(ctx, "user delete"); err != nil {
+		return err
+	}
 	s.recordChange(ctx, "user.delete", id, nil)
 	return nil
 }
@@ -345,8 +345,8 @@ func (s *Service) SetRoles(ctx context.Context, id int64, roles []string) error 
 	if err != nil {
 		return err
 	}
-	if err := s.policy.Reload(ctx); err != nil {
-		return gerror.Wrap(err, "reload policy after user roles")
+	if err := s.policy.ReloadAfter(ctx, "user roles"); err != nil {
+		return err
 	}
 	s.recordChange(ctx, "user.roles", id, map[string]any{"roles": roles})
 	return nil
@@ -480,7 +480,14 @@ func (s *Service) ensureDepts(ctx context.Context, deptIDs []int64) error {
 }
 
 func (s *Service) ensureDeptScope(ctx context.Context, deptIDs []int64) error {
-	if len(deptIDs) == 0 || authz.IsSuperAdmin(ctx) {
+	if len(deptIDs) == 0 {
+		return nil
+	}
+	superAdmin, err := authz.IsSuperAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	if superAdmin {
 		return nil
 	}
 	actor, ok := reqctx.UserFrom(ctx)

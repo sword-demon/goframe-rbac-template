@@ -306,6 +306,14 @@ func uniqueUsername(prefix string) string {
 	return fmt.Sprintf("it_%s_%d", prefix, time.Now().UnixNano())
 }
 
+func uniqueCode(prefix string) string {
+	return fmt.Sprintf("it_%s_%d", prefix, time.Now().UnixNano())
+}
+
+func (s *session) userID() int64 {
+	return s.login.User.Id
+}
+
 func dbValue(t *testing.T, query string, args ...any) gdb.Value {
 	t.Helper()
 	value, err := g.DB().GetValue(context.Background(), query, args...)

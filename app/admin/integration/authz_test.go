@@ -13,7 +13,7 @@ import (
 
 func TestCasbinPermissionGrantAndRevoke(t *testing.T) {
 	admin := adminSession(t)
-	roleCode := uniqueUsername("role_viewer")
+	roleCode := uniqueCode("role_viewer")
 	roleID := createRole(t, admin, roleCode, []string{"user:list"})
 	username := uniqueUsername("casbin_user")
 	userID := createUser(t, username, testUserPassword)
@@ -51,7 +51,7 @@ func TestSuperAdminAccessAndDefaultDeny(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/api/v1/users",
-		fmt.Sprintf("/api/v1/users/%d", admin.login.User.Id),
+		fmt.Sprintf("/api/v1/users/%d", admin.userID()),
 		"/api/v1/roles",
 		fmt.Sprintf("/api/v1/roles/%d", superAdminRoleID),
 		"/api/v1/permissions/tree",
@@ -79,7 +79,7 @@ func TestSuperAdminAccessAndDefaultDeny(t *testing.T) {
 
 func TestNonSuperAdminCannotManageAuthz(t *testing.T) {
 	admin := adminSession(t)
-	targetRoleCode := uniqueUsername("target_role")
+	targetRoleCode := uniqueCode("target_role")
 	targetRoleID := createRole(t, admin, targetRoleCode, []string{})
 	seededPermissionID := dbValue(t, "SELECT id FROM sys_permission WHERE code = ? AND deleted_at = 0", "user:list").Int64()
 	if seededPermissionID == 0 {
@@ -87,10 +87,11 @@ func TestNonSuperAdminCannotManageAuthz(t *testing.T) {
 	}
 	seededPermissionName := dbValue(t, "SELECT name FROM sys_permission WHERE id = ?", seededPermissionID).String()
 
-	roleCode := uniqueUsername("role_manager")
+	roleCode := uniqueCode("role_manager")
 	_ = createRole(t, admin, roleCode, []string{
-		"role:create", "role:update", "role:assign",
-		"permission:create", "permission:update", "user:assign",
+		"role:create", "role:update", "role:delete", "role:assign",
+		"permission:create", "permission:update", "permission:delete",
+		"user:create", "user:assign",
 	})
 	username := uniqueUsername("non_super")
 	userID := createUser(t, username, testUserPassword)
@@ -105,7 +106,7 @@ func TestNonSuperAdminCannotManageAuthz(t *testing.T) {
 	}{
 		{
 			name: "create role", method: "POST", path: "/api/v1/roles",
-			body: map[string]any{"code": uniqueUsername("denied_role"), "name": "denied", "dataScopeType": "SELF", "permissionCodes": []string{}},
+			body: map[string]any{"code": uniqueCode("denied_role"), "name": "denied", "dataScopeType": "SELF", "permissionCodes": []string{}},
 		},
 		{
 			name: "update role", method: "PUT", path: fmt.Sprintf("/api/v1/roles/%d", targetRoleID),
@@ -117,15 +118,29 @@ func TestNonSuperAdminCannotManageAuthz(t *testing.T) {
 		},
 		{
 			name: "create permission", method: "POST", path: "/api/v1/permissions",
-			body: map[string]any{"type": "api", "code": uniqueUsername("denied_permission"), "name": "denied"},
+			body: map[string]any{"type": "api", "code": uniqueCode("denied_permission"), "name": "denied"},
 		},
 		{
 			name: "update permission", method: "PUT", path: fmt.Sprintf("/api/v1/permissions/%d", seededPermissionID),
 			body: map[string]any{"type": "api", "code": "user:list", "name": "denied"},
 		},
 		{
+			name: "delete permission", method: "DELETE", path: fmt.Sprintf("/api/v1/permissions/%d", seededPermissionID),
+		},
+		{
+			name: "delete role", method: "DELETE", path: fmt.Sprintf("/api/v1/roles/%d", targetRoleID),
+		},
+		{
+			name: "set role data scope", method: "PUT", path: fmt.Sprintf("/api/v1/roles/%d/data-scope", targetRoleID),
+			body: map[string]any{"dataScopeType": "ALL", "deptIds": []int64{}},
+		},
+		{
 			name: "assign super admin", method: "PUT", path: fmt.Sprintf("/api/v1/users/%d/roles", userID),
 			body: map[string]any{"roles": []string{policy.SuperAdminRole}},
+		},
+		{
+			name: "create super admin user", method: "POST", path: "/api/v1/users",
+			body: map[string]any{"username": uniqueUsername("denied_user"), "password": testUserPassword, "roles": []string{policy.SuperAdminRole}},
 		},
 	}
 	for _, attempt := range attempts {
@@ -139,6 +154,9 @@ func TestNonSuperAdminCannotManageAuthz(t *testing.T) {
 	}
 	if got := dbCount(t, "SELECT COUNT(*) FROM sys_audit_log WHERE actor_id = ? AND action = 'authz.deny' AND resource = ? AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.path')) <> ''", userID, policy.SuperAdminRole); got != int64(len(attempts)) {
 		t.Fatalf("super-admin denial audit rows with request path = %d, want %d", got, len(attempts))
+	}
+	if got := dbCount(t, "SELECT COUNT(*) FROM sys_audit_log WHERE actor_id = ? AND action = 'authz.deny' AND resource = ? AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.resourceType')) = 'role'", userID, policy.SuperAdminRole); got != int64(len(attempts)) {
+		t.Fatalf("super-admin denial audit rows with role resource type = %d, want %d", got, len(attempts))
 	}
 	if roles := meRoles(t, user); slices.Contains(roles, policy.SuperAdminRole) {
 		t.Fatalf("normal user unexpectedly has super_admin role: %v", roles)
