@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -78,6 +80,48 @@ func New(policyService *policy.Service) *Service {
 	return &Service{policy: policyService}
 }
 
+type roleScopeInput struct {
+	Type    string
+	DeptIDs []int64
+}
+
+// mergeRoleScopes unions every role's grant. There is no deny rule: ALL wins,
+// SELF adds the caller's own rows, and department grants are unioned. A role
+// set with no grant yields an empty department scope, which filters out all
+// rows rather than degrading into SELF.
+func mergeRoleScopes(roles []roleScopeInput) *Scope {
+	result := &Scope{Type: TypeDept}
+	deptSet := make(map[int64]struct{})
+	hasDeptScope := false
+
+	for _, role := range roles {
+		switch role.Type {
+		case TypeAll:
+			return &Scope{Type: TypeAll}
+		case TypeSelf:
+			result.IncludeSelf = true
+		case TypeDept, TypeDeptAndChildren, TypeCustomDepts:
+			hasDeptScope = true
+			for _, id := range role.DeptIDs {
+				deptSet[id] = struct{}{}
+			}
+		}
+	}
+
+	switch {
+	case len(deptSet) > 0:
+		result.Type = TypeDept
+		result.DeptIDs = slices.Sorted(maps.Keys(deptSet))
+	case hasDeptScope:
+		result.Type = TypeDept
+	case result.IncludeSelf:
+		result.Type = TypeSelf
+	default:
+		result.Type = TypeDept
+	}
+	return result
+}
+
 func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 	roles, err := s.policy.RolesForUser(ctx, userID)
 	if err != nil {
@@ -93,14 +137,7 @@ func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := &Scope{Type: TypeSelf, UserID: userID}
-	deptSet := make(map[int64]struct{})
-	hasDeptScope := false
-	addDepts := func(ids []int64) {
-		for _, id := range ids {
-			deptSet[id] = struct{}{}
-		}
-	}
+	inputs := make([]roleScopeInput, 0, len(roles))
 	for _, roleCode := range roles {
 		var role entity.SysRole
 		if err = dao.SysRole.Ctx(ctx).Where(dao.SysRole.Columns().Code, roleCode).Scan(&role); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -113,40 +150,29 @@ func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 		case TypeAll:
 			return &Scope{Type: TypeAll, UserID: userID}, nil
 		case TypeSelf:
-			result.IncludeSelf = true
+			inputs = append(inputs, roleScopeInput{Type: TypeSelf})
 		case TypeDept:
-			hasDeptScope = true
-			addDepts(userDeptIDs)
+			inputs = append(inputs, roleScopeInput{Type: TypeDept, DeptIDs: userDeptIDs})
 		case TypeDeptAndChildren:
-			hasDeptScope = true
 			ids, err := s.descendants(ctx, userDeptIDs)
 			if err != nil {
 				return nil, err
 			}
-			addDepts(ids)
+			inputs = append(inputs, roleScopeInput{Type: TypeDeptAndChildren, DeptIDs: ids})
 		case TypeCustomDepts:
-			hasDeptScope = true
 			var rows []entity.SysRoleDept
 			if err = dao.SysRoleDept.Ctx(ctx).Where(dao.SysRoleDept.Columns().RoleId, role.Id).Scan(&rows); err != nil {
 				return nil, err
 			}
+			ids := make([]int64, 0, len(rows))
 			for _, row := range rows {
-				addDepts([]int64{row.DeptId})
+				ids = append(ids, row.DeptId)
 			}
+			inputs = append(inputs, roleScopeInput{Type: TypeCustomDepts, DeptIDs: ids})
 		}
 	}
-	if len(deptSet) > 0 {
-		result.Type = TypeDept
-		for id := range deptSet {
-			result.DeptIDs = append(result.DeptIDs, id)
-		}
-	} else if hasDeptScope {
-		result.Type = TypeDept
-	} else if result.IncludeSelf {
-		result.Type = TypeSelf
-	} else {
-		result.Type = TypeDept
-	}
+	result := mergeRoleScopes(inputs)
+	result.UserID = userID
 	return result, nil
 }
 
