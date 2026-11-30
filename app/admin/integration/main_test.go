@@ -237,10 +237,10 @@ func applyMigrations(ctx context.Context, db *sql.DB) error {
 func locateMigrations() (string, error) {
 	var candidates []string
 	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Join(wd, "..", "manifest", "sql"))
+		candidates = append(candidates, filepath.Join(wd, "..", "manifest", "sql", "mysql"))
 	}
 	if _, file, _, ok := runtime.Caller(0); ok {
-		candidates = append(candidates, filepath.Join(filepath.Dir(file), "..", "manifest", "sql"))
+		candidates = append(candidates, filepath.Join(filepath.Dir(file), "..", "manifest", "sql", "mysql"))
 	}
 	for _, dir := range candidates {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {

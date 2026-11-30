@@ -30,7 +30,7 @@ docker run -d --name goframe-rbac-mysql \
   -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=goframe_rbac \
   -p 3307:3306 mysql:8.0
 docker exec -i goframe-rbac-mysql mysql -uroot -proot goframe_rbac \
-  < app/admin/manifest/sql/000001_init_schema.up.sql
+  < app/admin/manifest/sql/mysql/000001_init_schema.up.sql
 
 cd app/admin
 ADMIN_INITIAL_PASSWORD='replace-with-strong-password' go run ./cmd/seed

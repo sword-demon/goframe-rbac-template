@@ -16,7 +16,7 @@ Run commands from the app directory, e.g. `cd app/admin`:
 - `make build` — build with `gf build`; installs `gf` if missing.
 - `go run .` — start locally.
 - `make ctrl` / `make dao` / `make service` / `make enums` — regenerate code.
-- `golang-migrate -path app/admin/manifest/sql -database "$DSN" up` — apply schema migrations.
+- `golang-migrate -path app/admin/manifest/sql/mysql -database "$DSN" up` — apply schema migrations (PostgreSQL: `manifest/sql/postgres` with a `postgres://` URL).
 - `go build ./...`, `go test ./...`, `go vet ./...` — build, test, and vet from the root.
 
 ## Coding Style & Naming Conventions

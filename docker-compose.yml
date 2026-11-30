@@ -17,7 +17,7 @@ services:
   migrate:
     image: migrate/migrate:v4.17.0
     volumes:
-      - ./app/admin/manifest/sql:/migrations:ro
+      - ./app/admin/manifest/sql/mysql:/migrations:ro
     command:
       - "-path=/migrations"
       - "-database=mysql://root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true"
