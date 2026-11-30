@@ -35,7 +35,7 @@ Run `go build`/`go vet`/`go test` and the Docker-based `hack/test-*.sh` scripts 
 
 ## Commit & Pull Request Guidelines
 
-No commit history yet. Use Conventional Commits with an app scope, e.g. `feat(admin): add user module`. PRs list affected apps, migrations, commands run, linked issues, and Swagger/`curl` evidence.
+Use Conventional Commits with an app scope, e.g. `feat(admin): add user module`. PRs list affected apps, migrations, commands run, linked issues, and Swagger/`curl` evidence.
 
 ## Configuration & Security
 
