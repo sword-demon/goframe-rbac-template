@@ -1,49 +1,38 @@
 package boot
 
-import (
-	"regexp"
-	"strconv"
-	"testing"
-)
-
-var regionRowPattern = regexp.MustCompile(`\('(\d{6})', '(\d{6})', '([^']*)', (\d), (\d+)\)`)
+import "testing"
 
 func TestBundledRegionSeedIntegrity(t *testing.T) {
-	matches := regionRowPattern.FindAllStringSubmatch(regionSeedSQL, -1)
-	if len(matches) != 3347 {
-		t.Fatalf("region rows = %d, want 3347", len(matches))
+	rows, err := parseRegionCSV(regionSeedCSV)
+	if err != nil {
+		t.Fatalf("parse embedded regions csv: %v", err)
 	}
-	codes := make(map[string]bool, len(matches))
-	levels := make(map[string]int, len(matches))
+	if len(rows) != 3347 {
+		t.Fatalf("region rows = %d, want 3347", len(rows))
+	}
+	codes := make(map[string]int, len(rows))
 	provinces := 0
-	for _, match := range matches {
-		code, parent := match[1], match[2]
-		level, err := strconv.Atoi(match[4])
-		if err != nil {
-			t.Fatalf("parse level %q: %v", match[4], err)
+	for _, row := range rows {
+		if codes[row.Code] > 0 {
+			t.Fatalf("duplicate region code %s", row.Code)
 		}
-		if codes[code] {
-			t.Fatalf("duplicate region code %s", code)
-		}
-		codes[code] = true
-		levels[code] = level
-		if level == 1 {
+		codes[row.Code] = row.Level
+		if row.Level == 1 {
 			provinces++
-			if parent != "000000" {
-				t.Fatalf("province %s parent = %s, want 000000", code, parent)
+			if row.ParentCode != "000000" {
+				t.Fatalf("province %s parent = %s, want 000000", row.Code, row.ParentCode)
 			}
-		}
-		if level < 1 || level > 3 {
-			t.Fatalf("region %s level = %d, want 1..3", code, level)
 		}
 	}
 	if provinces != 31 {
 		t.Fatalf("provinces = %d, want 31", provinces)
 	}
-	for _, match := range matches {
-		code, parent, level := match[1], match[2], levels[match[1]]
-		if level > 1 && !codes[parent] {
-			t.Fatalf("region %s references missing parent %s", code, parent)
+	for _, row := range rows {
+		if row.Level > 1 && codes[row.ParentCode] != row.Level-1 {
+			t.Fatalf(
+				"region %s references missing or mismatched parent %s",
+				row.Code, row.ParentCode,
+			)
 		}
 	}
 }

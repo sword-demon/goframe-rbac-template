@@ -52,3 +52,25 @@ func TestNormalizeDSNPinsPostgresToUTC(t *testing.T) {
 		})
 	}
 }
+
+func TestDialectOf(t *testing.T) {
+	cases := []struct {
+		name string
+		dsn  string
+		want dialect
+	}{
+		{name: "mysql link", dsn: "mysql:root:root@tcp(127.0.0.1:3306)/goframe_rbac", want: dialectMySQL},
+		{name: "pgsql link", dsn: "pgsql:root:root@tcp(127.0.0.1:5432)/goframe_rbac", want: dialectPostgres},
+		{name: "pgsql upper case", dsn: "PGSQL:root:root@tcp(127.0.0.1:5432)/goframe_rbac", want: dialectPostgres},
+		{name: "migrate cli url", dsn: "postgres://root:root@127.0.0.1:5432/goframe_rbac", want: dialectPostgres},
+		{name: "bare driver type", dsn: "pgsql", want: dialectPostgres},
+		{name: "unknown defaults to mysql", dsn: "", want: dialectMySQL},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := dialectOf(tc.dsn); got != tc.want {
+				t.Fatalf("dialectOf(%q) = %q, want %q", tc.dsn, got, tc.want)
+			}
+		})
+	}
+}

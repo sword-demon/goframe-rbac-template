@@ -3,7 +3,6 @@ package boot
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -16,9 +15,6 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/auth"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/container"
 )
-
-//go:embed seeddata/regions.sql
-var regionSeedSQL string
 
 type permissionSeed struct {
 	Code      string
@@ -220,10 +216,7 @@ func seedReferenceData(ctx context.Context, tx gdb.TX) error {
 			return err
 		}
 	}
-	if _, err = tx.Exec(regionSeedSQL); err != nil {
-		return gerror.Wrap(err, "seed regions")
-	}
-	return nil
+	return seedRegions(ctx, tx)
 }
 
 func ensureConfig(ctx context.Context, key, value, valueType, group, name string, builtin, public int) error {
