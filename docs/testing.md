@@ -5,6 +5,8 @@
 - 后端：`gofmt -l app`、`go vet ./...`、`go test ./...`。
 - 集成测试：在 `app/admin` 执行 `make test-integration`。默认用 Docker 启动隔离的 MySQL 8（随机端口、临时容器）；每次运行创建独立 schema、执行迁移与两次幂等 seed，结束后删除 schema。也可设置 `TEST_DATABASE_DSN` 复用已有 MySQL 8。
   复用示例：`TEST_DATABASE_DSN="mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC" make test-integration`。
+- 集成包使用 `integration` 构建标签；普通 `go test ./...` 只运行单元测试。直接执行 `go test -tags integration ./app/admin/integration -count=1 -v` 必须提供 `TEST_DATABASE_DSN`，缺少配置会失败。初始化还验证 seed 失败后整批数据回滚。
+- 认证回归覆盖锁定后正确密码拒绝、过期失败窗口重置、并发失败计数、跨 Origin 刷新拒绝、同源刷新允许及刷新 Cookie 安全属性。失败窗口从数据库审计记录计算，用户行锁保护计数更新与失败审计的事务提交。无 Origin 的非浏览器请求允许刷新；带 Origin 的请求须与 Host 和 HTTP/HTTPS 模式一致。代理必须保留原始 Host（包括端口）；TLS 终止部署配置 `SECURITY_COOKIE_SECURE=true`。
 - 前端：`vue-tsc --noEmit`、`npm run build`、`npm run test`（Vitest）。
 - CI：GitHub Actions 执行后端、前端与认证集成测试；迁移 `up/down` 与 Compose 冒烟由 issue 06 补齐。
 

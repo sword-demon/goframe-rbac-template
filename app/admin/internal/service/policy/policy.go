@@ -142,6 +142,47 @@ func (s *Service) ReplaceUserRoles(ctx context.Context, tx gdb.TX, userID int64,
 	return nil
 }
 
+func (s *Service) EnsureUserRole(ctx context.Context, tx gdb.TX, userID int64, roleCode string) error {
+	subject := strconv.FormatInt(userID, 10)
+	count, err := tx.Model(dao.CasbinRule.Table()).
+		Where(dao.CasbinRule.Columns().Ptype, "g").
+		Where(dao.CasbinRule.Columns().V0, subject).
+		Where(dao.CasbinRule.Columns().V1, roleCode).
+		Count()
+	if err != nil {
+		return gerror.Wrap(err, "check seeded user role")
+	}
+	if count > 0 {
+		return nil
+	}
+	_, err = tx.Model(dao.CasbinRule.Table()).Data(do.CasbinRule{
+		Ptype: "g",
+		V0:    subject,
+		V1:    roleCode,
+	}).Insert()
+	return gerror.Wrap(err, "insert seeded user role")
+}
+
+func (s *Service) EnsureRolePermission(ctx context.Context, tx gdb.TX, roleCode, permissionCode string) error {
+	count, err := tx.Model(dao.CasbinRule.Table()).
+		Where(dao.CasbinRule.Columns().Ptype, "p").
+		Where(dao.CasbinRule.Columns().V0, roleCode).
+		Where(dao.CasbinRule.Columns().V1, permissionCode).
+		Count()
+	if err != nil {
+		return gerror.Wrap(err, "check seeded role permission")
+	}
+	if count > 0 {
+		return nil
+	}
+	_, err = tx.Model(dao.CasbinRule.Table()).Data(do.CasbinRule{
+		Ptype: "p",
+		V0:    roleCode,
+		V1:    permissionCode,
+	}).Insert()
+	return gerror.Wrap(err, "insert seeded role permission")
+}
+
 func (s *Service) ReplaceRolePermissions(ctx context.Context, tx gdb.TX, roleCode string, permissionCodes []string) error {
 	if _, err := tx.Model(dao.CasbinRule.Table()).
 		Where(dao.CasbinRule.Columns().Ptype, "p").

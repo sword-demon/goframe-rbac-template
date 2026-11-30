@@ -1,10 +1,18 @@
+//go:build integration
+
 package integration_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/gogf/gf/v2/frame/g"
 )
 
 func TestSeedIsIdempotent(t *testing.T) {
@@ -191,6 +199,42 @@ func TestRefreshReplayRevokesFamily(t *testing.T) {
 	expect(t, res, http.StatusUnauthorized, "AUTH_REFRESH_REUSE")
 }
 
+func TestRefreshRejectsCrossOrigin(t *testing.T) {
+	adminSession(t)
+	s := login(t, seedAdminUsername, adminNewPassword)
+
+	for _, origin := range []string{"https://attacker.example", "null", baseURL + "/path", baseURL + "?query=1", "https://" + strings.TrimPrefix(baseURL, "http://")} {
+		t.Run(origin, func(t *testing.T) {
+			res := mustDo(t, newAPIClient(), "POST", "/api/v1/auth/refresh", nil, "", "refresh_token="+s.refresh, origin)
+			expect(t, res, http.StatusForbidden, "AUTH_ORIGIN_INVALID")
+		})
+	}
+	res := mustDo(t, newAPIClient(), "POST", "/api/v1/auth/refresh", nil, "", "refresh_token="+s.refresh, baseURL)
+	expect(t, res, http.StatusOK, "OK")
+}
+
+func TestRefreshCookieAttributes(t *testing.T) {
+	adminSession(t)
+	t.Setenv("SECURITY_COOKIE_SECURE", "true")
+	client := newAPIClient()
+	data, res, err := performLogin(client, seedAdminUsername, adminNewPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range res.cookies {
+		if cookie.Name == "refresh_token" {
+			if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/api/v1/auth" {
+				t.Fatal("refresh cookie must be HttpOnly, Secure, SameSite=Strict and scoped to /api/v1/auth")
+			}
+			if remaining := time.Until(cookie.Expires); remaining < 7*24*time.Hour-time.Minute || remaining > 7*24*time.Hour {
+				t.Fatalf("refresh cookie lifetime = %s, want 7 days", remaining)
+			}
+			return
+		}
+	}
+	t.Fatalf("login for user %d did not set refresh cookie", data.User.Id)
+}
+
 func TestLogoutRevokesTokens(t *testing.T) {
 	adminSession(t)
 	s := login(t, seedAdminUsername, adminNewPassword)
@@ -235,6 +279,80 @@ func TestAccountLockout(t *testing.T) {
 	}
 	if got := dbCount(t, "SELECT COUNT(*) FROM sys_user WHERE id = ? AND locked_until IS NOT NULL AND locked_until > UTC_TIMESTAMP()", userID); got != 1 {
 		t.Fatalf("locked_until was not persisted for user %d", userID)
+	}
+
+	_, res, err := performLogin(newAPIClient(), username, testUserPassword)
+	if err == nil {
+		t.Fatalf("correct password unexpectedly bypassed account lock")
+	}
+	expect(t, res, http.StatusLocked, "AUTH_ACCOUNT_LOCKED")
+
+	windowUsername := uniqueUsername("lockout_window")
+	windowUserID := createUser(t, windowUsername, testUserPassword)
+	_, res, err = performLogin(newAPIClient(), windowUsername, testWrongPassword)
+	if err == nil {
+		t.Fatalf("initial wrong password unexpectedly succeeded")
+	}
+	expect(t, res, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS")
+	if _, err = g.DB().Exec(context.Background(), "UPDATE sys_audit_log SET created_at = UTC_TIMESTAMP() - INTERVAL 16 MINUTE WHERE actor_id = ?", windowUserID); err != nil {
+		t.Fatalf("expire login failure window: %v", err)
+	}
+	for attempt := 1; attempt <= 4; attempt++ {
+		_, res, err = performLogin(newAPIClient(), windowUsername, testWrongPassword)
+		if err == nil {
+			t.Fatalf("expired-window attempt %d unexpectedly succeeded", attempt)
+		}
+		expect(t, res, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS")
+	}
+	if got := dbCount(t, "SELECT failed_login_count FROM sys_user WHERE id = ?", windowUserID); got != 4 {
+		t.Fatalf("failed_login_count after expired window = %d, want 4", got)
+	}
+	resetUsername := uniqueUsername("failure_reset")
+	resetUserID := createUser(t, resetUsername, testUserPassword)
+	_, res, _ = performLogin(newAPIClient(), resetUsername, testWrongPassword)
+	expect(t, res, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS")
+	login(t, resetUsername, testUserPassword)
+	_, res, _ = performLogin(newAPIClient(), resetUsername, testWrongPassword)
+	expect(t, res, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS")
+	if got := dbCount(t, "SELECT failed_login_count FROM sys_user WHERE id = ?", resetUserID); got != 1 {
+		t.Fatalf("failed_login_count after successful login = %d, want 1", got)
+	}
+}
+
+func TestConcurrentLoginFailuresLockAccount(t *testing.T) {
+	username := uniqueUsername("parallel_lock")
+	userID := createUser(t, username, testUserPassword)
+	responses := make(chan *apiResponse, 5)
+	errors := make(chan error, 5)
+	var workers sync.WaitGroup
+	for range 5 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			_, res, err := performLogin(newAPIClient(), username, testWrongPassword)
+			if res == nil {
+				errors <- err
+				return
+			}
+			responses <- res
+		}()
+	}
+	workers.Wait()
+	close(responses)
+	close(errors)
+	for err := range errors {
+		t.Fatalf("concurrent login request: %v", err)
+	}
+	locked := 0
+	for res := range responses {
+		if res.code == "AUTH_ACCOUNT_LOCKED" {
+			locked++
+		} else {
+			expect(t, res, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS")
+		}
+	}
+	if locked != 1 || dbCount(t, "SELECT failed_login_count FROM sys_user WHERE id = ?", userID) != 5 {
+		t.Fatalf("five concurrent failures must lock the account once; locked responses=%d", locked)
 	}
 }
 

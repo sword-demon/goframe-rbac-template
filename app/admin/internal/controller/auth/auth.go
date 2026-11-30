@@ -3,12 +3,14 @@ package auth
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/net/ghttp"
 
 	v1 "github.com/sword-demon/goframe-rbac-template/app/admin/api/auth/v1"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/consts"
@@ -47,6 +49,9 @@ func (c *ControllerV1) Refresh(ctx context.Context, req *v1.RefreshReq) (*v1.Ref
 	if request == nil {
 		return nil, gerror.NewCode(consts.CodeTokenInvalid)
 	}
+	if !validRefreshOrigin(request) {
+		return nil, gerror.NewCode(consts.CodeOriginInvalid)
+	}
 	refreshToken := request.Cookie.Get("refresh_token").String()
 	if refreshToken == "" {
 		return nil, gerror.NewCode(consts.CodeTokenInvalid)
@@ -60,6 +65,22 @@ func (c *ControllerV1) Refresh(ctx context.Context, req *v1.RefreshReq) (*v1.Ref
 		AccessToken: pair.AccessToken,
 		ExpiresIn:   int(token.AccessTTL.Seconds()),
 	}, nil
+}
+
+func validRefreshOrigin(request *ghttp.Request) bool {
+	origin := strings.TrimSpace(request.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" {
+		return false
+	}
+	scheme := "http"
+	if request.TLS != nil || cookieSecure(request.Context()) {
+		scheme = "https"
+	}
+	return parsed.Scheme == scheme && strings.EqualFold(parsed.Host, request.Host)
 }
 
 func (c *ControllerV1) Logout(ctx context.Context, req *v1.LogoutReq) (*v1.LogoutRes, error) {

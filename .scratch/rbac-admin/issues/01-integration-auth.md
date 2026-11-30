@@ -18,3 +18,11 @@
 - 认证场景全部经 HTTP 断言，必要的撤销/锁定状态直接查询数据库；未直接调用内部 service 做断言。
 - 集成测试暴露并修复了锁定计数缺陷：`locked_until` 用过去时间表示未锁定，原逻辑每次失败都会清零计数，导致 5 次失败永不锁定；现在仅在计数达到阈值时视为过期锁并重置。
 - 验证：`make -C app/admin test-integration` 通过 9 个场景；`go test ./...`、`go vet ./...`、`go build ./...` 通过。CI 新增 MySQL 8 service 的 integration job。
+
+## Review follow-up
+
+- 增加锁定后正确密码拒绝、过期失败窗口与并发失败计数回归；数据库审计提供 15 分钟窗口，用户行锁保证计数和失败审计原子提交。
+- 刷新请求校验 Origin，拒绝跨源、null、路径和协议不匹配；验证同源刷新和 Cookie 的 HttpOnly、Secure、SameSite、Path、有效期。
+- seed 整批事务提交，策略写入归属 policy service；初始化验证失败 seed 不留下部分数据，成功 seed 连续运行两次。
+- 集成包使用 integration 构建标签，显式运行缺少 DSN 时失败；CI 和脚本同步更新。HTTP 423 已补入 API 约定。
+- 保留 CI 接入和锁定修复，它们用于保证认证验收可持续运行；seed 的资源专用 helper、认证入口维持清晰职责，无需为形式重复新增通用框架。

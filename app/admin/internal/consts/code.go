@@ -31,6 +31,7 @@ var (
 	CodeTokenExpired       = NewBizCode(10005, "AUTH_TOKEN_EXPIRED", 401, "登录状态已过期")
 	CodeRefreshReuse       = NewBizCode(10006, "AUTH_REFRESH_REUSE", 401, "检测到令牌重放")
 	CodePasswordChange     = NewBizCode(10007, "AUTH_PASSWORD_CHANGE_REQUIRED", 403, "请先修改初始密码")
+	CodeOriginInvalid      = NewBizCode(10008, "AUTH_ORIGIN_INVALID", 403, "请求来源无效")
 	CodeForbidden          = NewBizCode(20001, "RBAC_PERMISSION_DENIED", 403, "无权执行该操作")
 	CodeNotFound           = NewBizCode(30001, "RESOURCE_NOT_FOUND", 404, "资源不存在")
 	CodeConflict           = NewBizCode(30002, "RESOURCE_CONFLICT", 409, "资源状态冲突")

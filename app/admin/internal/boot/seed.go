@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
+	"github.com/gogf/gf/v2/frame/g"
 
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/dao"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/do"
@@ -29,6 +32,15 @@ type permissionSeed struct {
 // Casbin policies. It is idempotent: existing rows are reused. The caller must
 // configure the database and initialize container first.
 func Seed(ctx context.Context, password string) error {
+	if err := g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		return seedBaseline(ctx, tx, password)
+	}); err != nil {
+		return gerror.Wrap(err, "seed baseline")
+	}
+	return container.Policy.Reload(ctx)
+}
+
+func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 	rootDeptID, err := ensureDept(ctx, "ROOT", "总部", 0, 1)
 	if err != nil {
 		return err
@@ -110,13 +122,10 @@ func Seed(ctx context.Context, password string) error {
 	if _, err = ensureUserDept(ctx, adminID, rootDeptID); err != nil {
 		return err
 	}
-	if err = ensureCasbinPolicy(ctx, "g", []string{fmt.Sprintf("%d", adminID), "super_admin"}); err != nil {
+	if err = container.Policy.EnsureUserRole(ctx, tx, adminID, "super_admin"); err != nil {
 		return err
 	}
-	if err = ensureCasbinPolicy(ctx, "p", []string{"super_admin", "*"}); err != nil {
-		return err
-	}
-	return container.Policy.Reload(ctx)
+	return container.Policy.EnsureRolePermission(ctx, tx, "super_admin", "*")
 }
 
 func ensureDept(ctx context.Context, code, name string, parentID int64, sort int) (int64, error) {
@@ -213,29 +222,4 @@ func ensureUserDept(ctx context.Context, userID, deptID int64) (int64, error) {
 		DeptId: deptID,
 	}).Insert()
 	return 1, err
-}
-
-func ensureCasbinPolicy(ctx context.Context, ptype string, rule []string) error {
-	query := dao.CasbinRule.Ctx(ctx).Where(dao.CasbinRule.Columns().Ptype, ptype)
-	for i, value := range rule {
-		query = query.Where(fmt.Sprintf("v%d", i), value)
-	}
-	count, err := query.Count()
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-	data := do.CasbinRule{Ptype: ptype}
-	values := []string{"", "", "", "", "", ""}
-	copy(values, rule)
-	data.V0 = values[0]
-	data.V1 = values[1]
-	data.V2 = values[2]
-	data.V3 = values[3]
-	data.V4 = values[4]
-	data.V5 = values[5]
-	_, err = dao.CasbinRule.Ctx(ctx).Data(data).Insert()
-	return err
 }

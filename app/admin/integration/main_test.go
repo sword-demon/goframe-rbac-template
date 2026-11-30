@@ -1,3 +1,5 @@
+//go:build integration
+
 package integration_test
 
 import (
@@ -39,7 +41,7 @@ func run(m *testing.M) int {
 	rawDSN := strings.TrimSpace(os.Getenv("TEST_DATABASE_DSN"))
 	if rawDSN == "" {
 		fmt.Fprintln(os.Stderr, "[integration] TEST_DATABASE_DSN is not set; run `make test-integration` from app/admin")
-		return 0
+		return 1
 	}
 
 	ctx := context.Background()
@@ -101,6 +103,17 @@ func run(m *testing.M) int {
 	if err = container.Init(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "[integration] init services: %v\n", err)
 		return 1
+	}
+	if err = boot.Seed(ctx, strings.Repeat("x", 73)); err == nil {
+		fmt.Fprintln(os.Stderr, "[integration] invalid seed password should fail")
+		return 1
+	}
+	for _, table := range []string{"sys_dept", "sys_role", "sys_permission", "sys_user", "casbin_rule"} {
+		count, countErr := g.DB().Model(table).Count()
+		if countErr != nil || count != 0 {
+			fmt.Fprintf(os.Stderr, "[integration] seed rollback %s: count=%d err=%v\n", table, count, countErr)
+			return 1
+		}
 	}
 	if err = boot.Seed(ctx, seedAdminPassword); err != nil {
 		fmt.Fprintf(os.Stderr, "[integration] seed: %v\n", err)

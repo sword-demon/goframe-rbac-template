@@ -1,3 +1,5 @@
+//go:build integration
+
 package integration_test
 
 import (
@@ -49,7 +51,7 @@ func newAPIClient() *apiClient {
 	}
 }
 
-func (c *apiClient) do(method, path string, body any, accessToken, cookie string) (*apiResponse, error) {
+func (c *apiClient) do(method, path string, body any, accessToken, cookie string, origin ...string) (*apiResponse, error) {
 	var reader io.Reader
 	if body != nil {
 		payload, err := json.Marshal(body)
@@ -71,6 +73,9 @@ func (c *apiClient) do(method, path string, body any, accessToken, cookie string
 	}
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
+	}
+	if len(origin) > 0 && origin[0] != "" {
+		req.Header.Set("Origin", origin[0])
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -101,9 +106,9 @@ func (c *apiClient) do(method, path string, body any, accessToken, cookie string
 	return out, nil
 }
 
-func mustDo(t *testing.T, c *apiClient, method, path string, body any, accessToken, cookie string) *apiResponse {
+func mustDo(t *testing.T, c *apiClient, method, path string, body any, accessToken, cookie string, origin ...string) *apiResponse {
 	t.Helper()
-	res, err := c.do(method, path, body, accessToken, cookie)
+	res, err := c.do(method, path, body, accessToken, cookie, origin...)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

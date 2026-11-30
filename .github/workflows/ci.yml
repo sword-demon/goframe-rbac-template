@@ -58,4 +58,4 @@ jobs:
       - name: Auth integration tests
         env:
           TEST_DATABASE_DSN: "mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC"
-        run: go test ./app/admin/integration -count=1 -v
+        run: go test -tags integration ./app/admin/integration -count=1 -v

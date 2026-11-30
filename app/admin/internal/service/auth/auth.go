@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gtime"
@@ -53,17 +56,17 @@ func New(tokens *token.Service, policyService *policy.Service, auditService *aud
 func (s *Service) Login(ctx context.Context, username, password, deviceName string) (*LoginResult, error) {
 	ip, userAgent := requestMeta(ctx)
 	limitKey := ip + ":" + strings.ToLower(username)
-	if !s.limiter.Allow(limitKey, loginMaxFailures, loginWindow) {
-		return nil, gerror.NewCode(consts.CodeRateLimited)
-	}
 
 	var user entity.SysUser
 	if err := dao.SysUser.Ctx(ctx).
 		Where(dao.SysUser.Columns().Username, username).
 		Scan(&user); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, gerror.NewCode(consts.CodeDatabaseError, "读取用户失败")
+		return nil, gerror.WrapCode(consts.CodeDatabaseError, err, "读取用户失败")
 	}
 	if user.Id == 0 {
+		if !s.limiter.Allow(limitKey, loginMaxFailures, loginWindow) {
+			return nil, gerror.NewCode(consts.CodeRateLimited)
+		}
 		s.limiter.Record(limitKey)
 		s.recordFailure(ctx, 0, username, "user not found")
 		return nil, gerror.NewCode(consts.CodeInvalidCredentials)
@@ -72,39 +75,36 @@ func (s *Service) Login(ctx context.Context, username, password, deviceName stri
 		s.recordFailure(ctx, user.Id, user.Username, "account locked")
 		return nil, gerror.NewCode(consts.CodeAccountLocked)
 	}
-	// LockedUntil may keep a past timestamp when the account is not locked, so
-	// only treat it as an expired lock when the failure count reached the
-	// threshold. Resetting on every non-nil value would prevent lockout.
 	if user.LockedUntil != nil && user.FailedLoginCount >= loginMaxFailures {
 		user.FailedLoginCount = 0
+		s.limiter.Reset(limitKey)
 	}
 	if user.Status != 1 {
 		s.recordFailure(ctx, user.Id, user.Username, "account disabled")
 		return nil, gerror.NewCode(consts.CodeAccountDisabled)
 	}
+	if !s.limiter.Allow(limitKey, loginMaxFailures, loginWindow) {
+		return nil, gerror.NewCode(consts.CodeRateLimited)
+	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
-		next := user.FailedLoginCount + 1
-		lockedUntil := gtime.NewFromTime(time.Now().UTC().Add(-time.Minute))
-		if next >= loginMaxFailures {
-			lockedUntil = gtime.NewFromTime(time.Now().UTC().Add(loginWindow))
+		locked, failureErr := s.recordPasswordFailure(ctx, user.Id)
+		if failureErr != nil {
+			return nil, failureErr
 		}
-		_, _ = dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, user.Id).Data(do.SysUser{
-			FailedLoginCount: next,
-			LockedUntil:      lockedUntil,
-		}).Update()
 		s.limiter.Record(limitKey)
-		s.recordFailure(ctx, user.Id, user.Username, "invalid password")
-		if next >= loginMaxFailures {
+		if locked {
 			return nil, gerror.NewCode(consts.CodeAccountLocked)
 		}
 		return nil, gerror.NewCode(consts.CodeInvalidCredentials)
 	}
 
-	_, _ = dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, user.Id).Data(do.SysUser{
+	if _, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, user.Id).Data(do.SysUser{
 		FailedLoginCount: 0,
 		LockedUntil:      gtime.NewFromTime(time.Now().UTC().Add(-time.Minute)),
 		LastLoginAt:      gtime.Now().UTC(),
-	}).Update()
+	}).Update(); err != nil {
+		return nil, gerror.WrapCode(consts.CodeDatabaseError, err, "保存登录状态失败")
+	}
 	s.limiter.Reset(limitKey)
 
 	pair, err := s.tokens.Issue(ctx, user.Id, deviceName, ip, userAgent)
@@ -122,6 +122,59 @@ func (s *Service) Login(ctx context.Context, username, password, deviceName stri
 	return &LoginResult{Pair: pair, User: &user}, nil
 }
 
+func (s *Service) recordPasswordFailure(ctx context.Context, userID int64) (bool, error) {
+	locked := false
+	err := g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		var user entity.SysUser
+		if err := tx.Model(dao.SysUser.Table()).Where(dao.SysUser.Columns().Id, userID).LockUpdate().Scan(&user); err != nil {
+			return err
+		}
+		if user.Id == 0 {
+			return gerror.NewCode(consts.CodeTokenInvalid)
+		}
+		if user.LockedUntil != nil && user.LockedUntil.After(gtime.Now().UTC()) {
+			locked = true
+			return nil
+		}
+		recent, err := tx.Model(dao.SysAuditLog.Table()).
+			Where(dao.SysAuditLog.Columns().ActorId, userID).
+			Where(dao.SysAuditLog.Columns().Action, "auth.login").
+			Where(dao.SysAuditLog.Columns().Result, "failure").
+			Where("JSON_UNQUOTE(JSON_EXTRACT(detail, '$.reason')) = ?", "invalid password").
+			WhereGT(dao.SysAuditLog.Columns().CreatedAt, gtime.NewFromTime(time.Now().UTC().Add(-loginWindow))).
+			Where("id > (SELECT COALESCE(MAX(id), 0) FROM sys_audit_log WHERE actor_id = ? AND action = ? AND result = ?)", userID, "auth.login", "success").Count()
+		if err != nil {
+			return err
+		}
+		next := min(user.FailedLoginCount, recent) + 1
+		if user.LockedUntil != nil && user.FailedLoginCount >= loginMaxFailures {
+			next = 1
+		}
+		lockedUntil := gtime.NewFromTime(time.Now().UTC().Add(-time.Minute))
+		locked = next >= loginMaxFailures
+		if locked {
+			lockedUntil = gtime.NewFromTime(time.Now().UTC().Add(loginWindow))
+		}
+		if _, err = tx.Model(dao.SysUser.Table()).Where(dao.SysUser.Columns().Id, userID).Data(do.SysUser{
+			FailedLoginCount: next,
+			LockedUntil:      lockedUntil,
+		}).Update(); err != nil {
+			return err
+		}
+		if s.audit == nil {
+			return gerror.NewCode(consts.CodeInternalError, "登录审计未初始化")
+		}
+		return s.audit.Record(ctx, audit.Event{
+			ActorID: userID, ActorUsername: user.Username, Action: "auth.login", Result: "failure",
+			Detail: map[string]string{"reason": "invalid password"},
+		})
+	})
+	if err != nil {
+		return false, gerror.WrapCode(consts.CodeDatabaseError, err, "记录登录失败窗口失败")
+	}
+	return locked, nil
+}
+
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (*token.Pair, *entity.SysUser, error) {
 	ip, userAgent := requestMeta(ctx)
 	pair, user, err := s.tokens.Refresh(ctx, refreshToken, ip, userAgent)
@@ -136,10 +189,10 @@ func (s *Service) Logout(ctx context.Context, user *reqctx.User) error {
 		return nil
 	}
 	if err := s.tokens.RevokeAccess(ctx, user.AccessTokenHash); err != nil {
-		return err
+		return gerror.Wrap(err, "revoke access token on logout")
 	}
 	if err := s.tokens.RevokeFamily(ctx, user.FamilyID); err != nil {
-		return err
+		return gerror.Wrap(err, "revoke token family on logout")
 	}
 	if s.audit != nil {
 		_ = s.audit.Record(ctx, audit.Event{
@@ -155,7 +208,7 @@ func (s *Service) Logout(ctx context.Context, user *reqctx.User) error {
 func (s *Service) Me(ctx context.Context, userID int64) (*entity.SysUser, []string, []string, error) {
 	var user entity.SysUser
 	if err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, userID).Scan(&user); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil, err
+		return nil, nil, nil, gerror.WrapCode(consts.CodeDatabaseError, err, "读取当前用户失败")
 	}
 	if user.Id == 0 {
 		return nil, nil, nil, gerror.NewCode(consts.CodeNotFound, "用户不存在")
@@ -188,9 +241,9 @@ func (s *Service) Me(ctx context.Context, userID int64) (*entity.SysUser, []stri
 			permissionSet[code] = struct{}{}
 		}
 	}
-	permissions := make([]string, 0, len(permissionSet))
-	for code := range permissionSet {
-		permissions = append(permissions, code)
+	permissions := slices.Sorted(maps.Keys(permissionSet))
+	if permissions == nil {
+		permissions = []string{}
 	}
 	return &user, roles, permissions, nil
 }
@@ -201,7 +254,7 @@ func (s *Service) ChangePassword(ctx context.Context, user *reqctx.User, oldPass
 	}
 	var entityUser entity.SysUser
 	if err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, user.ID).Scan(&entityUser); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return gerror.WrapCode(consts.CodeDatabaseError, err, "读取改密用户失败")
 	}
 	if entityUser.Id == 0 {
 		return gerror.NewCode(consts.CodeNotFound, "用户不存在")
@@ -217,10 +270,10 @@ func (s *Service) ChangePassword(ctx context.Context, user *reqctx.User, oldPass
 		PasswordHash:       hash,
 		MustChangePassword: 0,
 	}).Update(); err != nil {
-		return err
+		return gerror.WrapCode(consts.CodeDatabaseError, err, "保存新密码失败")
 	}
 	if err = s.tokens.RevokeAllForUser(ctx, user.ID); err != nil {
-		return err
+		return gerror.Wrap(err, "revoke tokens after password change")
 	}
 	if s.audit != nil {
 		_ = s.audit.Record(ctx, audit.Event{
@@ -249,7 +302,7 @@ func (s *Service) recordFailure(ctx context.Context, actorID int64, username, re
 func HashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
-		return "", gerror.NewCode(consts.CodeInternalError, "密码哈希失败")
+		return "", gerror.WrapCode(consts.CodeInternalError, err, "密码哈希失败")
 	}
 	return string(hash), nil
 }

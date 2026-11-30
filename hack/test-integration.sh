@@ -5,7 +5,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 if [[ -n "${TEST_DATABASE_DSN:-}" ]]; then
-  go test ./app/admin/integration -count=1 -v
+  go test -tags integration ./app/admin/integration -count=1 -v
   exit $?
 fi
 
@@ -40,5 +40,5 @@ fi
 
 export TEST_DATABASE_DSN="mysql:root:root@tcp(127.0.0.1:${port})/?charset=utf8mb4&parseTime=true&loc=UTC"
 echo "MySQL 8 container $name on 127.0.0.1:${port}" >&2
-go test ./app/admin/integration -count=1 -v
+go test -tags integration ./app/admin/integration -count=1 -v
 
