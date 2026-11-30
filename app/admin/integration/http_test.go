@@ -286,20 +286,17 @@ func bootstrapAdmin() (*session, error) {
 
 func createUser(t *testing.T, username, password string) int64 {
 	t.Helper()
-	admin := adminSession(t)
-	res := admin.do(t, "POST", "/api/v1/users", map[string]any{
-		"username": username,
-		"password": password,
-		"nickname": "Integration User",
-	})
-	expect(t, res, http.StatusOK, "OK")
-	data := decodeData[struct {
-		Id int64 `json:"id"`
-	}](t, res)
-	if data.Id == 0 {
-		t.Fatalf("create user %q: empty id, body=%s", username, res.raw)
+	return createUserWithDepts(t, adminSession(t), username, password, nil)
+}
+
+func expectCreated(t *testing.T, res *apiResponse) {
+	t.Helper()
+	if res == nil {
+		t.Fatal("create: no response")
 	}
-	return data.Id
+	if (res.status != http.StatusOK && res.status != http.StatusCreated) || res.code != "OK" {
+		t.Fatalf("create: status=%d want 200/201, code=%q want OK, body=%s", res.status, res.code, res.raw)
+	}
 }
 
 func uniqueUsername(prefix string) string {

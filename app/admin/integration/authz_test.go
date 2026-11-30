@@ -177,18 +177,7 @@ func TestNonSuperAdminCannotManageAuthz(t *testing.T) {
 
 func createRole(t *testing.T, admin *session, code string, permissions []string) int64 {
 	t.Helper()
-	res := admin.do(t, "POST", "/api/v1/roles", map[string]any{
-		"code": code, "name": "IT " + code, "description": "", "status": 1,
-		"dataScopeType": "SELF", "deptIds": []int64{}, "permissionCodes": permissions,
-	})
-	expect(t, res, http.StatusOK, "OK")
-	data := decodeData[struct {
-		Id int64 `json:"id"`
-	}](t, res)
-	if data.Id == 0 {
-		t.Fatalf("create role %q: empty id, body=%s", code, res.raw)
-	}
-	return data.Id
+	return createRoleWithScope(t, admin, code, permissions, "SELF", nil)
 }
 
 func setRolePermissions(t *testing.T, admin *session, roleID int64, permissions []string) {

@@ -4,10 +4,17 @@
 
 **Blocked by:** 01: Integration Harness 与认证验收.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 五种数据权限分别返回预期用户与审计日志。
-- [ ] 多角色、多部门取并集，不出现拒绝优先。
-- [ ] 部门移动后，`DEPT_AND_CHILDREN` 反映新层级。
-- [ ] 用户调岗后，历史审计日志仍归属事件发生时部门。
-- [ ] 越权用户/日志查询返回空结果，而不是泄露数据。
+- [x] 五种数据权限分别返回预期用户与审计日志。
+- [x] 多角色、多部门取并集，不出现拒绝优先。
+- [x] 部门移动后，`DEPT_AND_CHILDREN` 反映新层级。
+- [x] 用户调岗后，历史审计日志仍归属事件发生时部门。
+- [x] 越权用户/日志查询返回空结果，而不是泄露数据。
+
+## Answer
+
+- 新增 `app/admin/integration/datascope_test.go`：通过真实 HTTP、MySQL 和 Casbin 覆盖 `ALL`、`SELF`、`DEPT`、`DEPT_AND_CHILDREN`、`CUSTOM_DEPTS` 的用户列表与审计日志。
+- 覆盖多角色、多部门并集、部门移动后的层级变化、用户调岗后的历史审计快照，以及越权查询返回空结果。
+- 修复 `scope.Resolve/Apply` 的并集语义：`SELF` 与 `DEPT/CUSTOM_DEPTS` 组合时保留本人记录；无部门的有范围角色返回空集合，而不是退化为 `SELF`。
+- 验证：数据权限集成测试通过，覆盖五种范围、多角色/多部门并集、无部门有范围角色的空结果、部门移动、调岗后的新旧审计快照与越权空结果；`go test ./...`、含集成标签的 `go vet ./...`、`go build ./...` 通过。

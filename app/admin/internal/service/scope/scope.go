@@ -6,8 +6,10 @@ import (
 	"errors"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/consts"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/dao"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
@@ -23,9 +25,12 @@ const (
 )
 
 type Scope struct {
-	Type    string
-	UserID  int64
-	DeptIDs []int64
+	// Type is the effective filter mode: ALL, SELF, or DEPT for every
+	// department-based scope; DeptIDs carries the union.
+	Type        string
+	UserID      int64
+	DeptIDs     []int64
+	IncludeSelf bool
 }
 
 type Service struct {
@@ -53,6 +58,7 @@ func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 	}
 	result := &Scope{Type: TypeSelf, UserID: userID}
 	deptSet := make(map[int64]struct{})
+	hasDeptScope := false
 	addDepts := func(ids []int64) {
 		for _, id := range ids {
 			deptSet[id] = struct{}{}
@@ -69,15 +75,20 @@ func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 		switch role.DataScopeType {
 		case TypeAll:
 			return &Scope{Type: TypeAll, UserID: userID}, nil
+		case TypeSelf:
+			result.IncludeSelf = true
 		case TypeDept:
+			hasDeptScope = true
 			addDepts(userDeptIDs)
 		case TypeDeptAndChildren:
+			hasDeptScope = true
 			ids, err := s.descendants(ctx, userDeptIDs)
 			if err != nil {
 				return nil, err
 			}
 			addDepts(ids)
 		case TypeCustomDepts:
+			hasDeptScope = true
 			var rows []entity.SysRoleDept
 			if err = dao.SysRoleDept.Ctx(ctx).Where(dao.SysRoleDept.Columns().RoleId, role.Id).Scan(&rows); err != nil {
 				return nil, err
@@ -92,6 +103,8 @@ func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 		for id := range deptSet {
 			result.DeptIDs = append(result.DeptIDs, id)
 		}
+	} else if hasDeptScope {
+		result.Type = TypeDept
 	}
 	return result, nil
 }
@@ -114,11 +127,14 @@ func (s *Service) Apply(ctx context.Context, model *gdb.Model, resource string) 
 			return model.Where("created_by", scope.UserID), nil
 		}
 	}
-	if len(scope.DeptIDs) == 0 {
+	if len(scope.DeptIDs) == 0 && !scope.IncludeSelf {
 		return model.Where("1=0"), nil
 	}
 	switch resource {
 	case "user":
+		if len(scope.DeptIDs) == 0 {
+			return model.Where(dao.SysUser.Columns().Id, scope.UserID), nil
+		}
 		var rows []entity.SysUserDept
 		if err = dao.SysUserDept.Ctx(ctx).
 			WhereIn(dao.SysUserDept.Columns().DeptId, scope.DeptIDs).
@@ -130,11 +146,17 @@ func (s *Service) Apply(ctx context.Context, model *gdb.Model, resource string) 
 		for _, row := range rows {
 			userIDs = append(userIDs, row.UserId)
 		}
+		if scope.IncludeSelf {
+			userIDs = append(userIDs, scope.UserID)
+		}
 		if len(userIDs) == 0 {
 			return model.Where("1=0"), nil
 		}
 		return model.WhereIn(dao.SysUser.Columns().Id, userIDs), nil
 	case "audit":
+		if len(scope.DeptIDs) == 0 {
+			return model.Where(dao.SysAuditLog.Columns().ActorId, scope.UserID), nil
+		}
 		var rows []entity.SysAuditLogDept
 		if err = dao.SysAuditLogDept.Ctx(ctx).
 			WhereIn(dao.SysAuditLogDept.Columns().DeptId, scope.DeptIDs).
@@ -146,11 +168,26 @@ func (s *Service) Apply(ctx context.Context, model *gdb.Model, resource string) 
 		for _, row := range rows {
 			logIDs = append(logIDs, row.AuditLogId)
 		}
+		if scope.IncludeSelf {
+			var selfRows []entity.SysAuditLog
+			if err = dao.SysAuditLog.Ctx(ctx).
+				Where(dao.SysAuditLog.Columns().ActorId, scope.UserID).
+				Fields(dao.SysAuditLog.Columns().Id).
+				Scan(&selfRows); err != nil {
+				return nil, gerror.WrapCode(consts.CodeDatabaseError, err, "读取本人审计日志失败")
+			}
+			for _, row := range selfRows {
+				logIDs = append(logIDs, row.Id)
+			}
+		}
 		if len(logIDs) == 0 {
 			return model.Where("1=0"), nil
 		}
 		return model.WhereIn(dao.SysAuditLog.Columns().Id, logIDs), nil
 	default:
+		if len(scope.DeptIDs) == 0 {
+			return model.Where("1=0"), nil
+		}
 		return model.WhereIn("dept_id", scope.DeptIDs), nil
 	}
 }
