@@ -88,6 +88,22 @@ func TestSensitiveFieldsMaskAndAudit(t *testing.T) {
 		t.Fatalf("masked viewer sensitive-view audit rows = %d, want 0", got)
 	}
 
+	searchPath := "/api/v1/users?keyword=" + url.QueryEscape(sensitiveEmail)
+	search := viewer.do(t, "GET", searchPath, nil)
+	expect(t, search, http.StatusOK, "OK")
+	if total := decodeData[struct {
+		Total int `json:"total"`
+	}](t, search).Total; total != 0 {
+		t.Fatalf("masked viewer email search total = %d, want 0", total)
+	}
+	search = admin.do(t, "GET", searchPath, nil)
+	expect(t, search, http.StatusOK, "OK")
+	if total := decodeData[struct {
+		Total int `json:"total"`
+	}](t, search).Total; total != 1 {
+		t.Fatalf("sensitive viewer email search total = %d, want 1", total)
+	}
+
 	setRolePermissions(t, admin, roleID, []string{"user:list", "sensitive:view"})
 	unmasked := getUserItem(t, viewer, targetID)
 	assertPlain(t, unmasked)

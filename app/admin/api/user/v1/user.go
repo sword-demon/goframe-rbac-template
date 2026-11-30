@@ -20,7 +20,7 @@ type UserItem struct {
 
 type ListReq struct {
 	g.Meta   `path:"/users" method:"get" tags:"User" summary:"用户列表"`
-	Keyword  string `json:"keyword" dc:"用户名/昵称/邮箱/手机号"`
+	Keyword  string `json:"keyword" dc:"用户名/昵称；有 sensitive:view 时可搜索邮箱/手机号"`
 	Status   *int   `json:"status" dc:"状态"`
 	Page     int    `json:"page" d:"1"`
 	PageSize int    `json:"pageSize" d:"20"`

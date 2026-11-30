@@ -26,3 +26,25 @@ func TestEmptyMaskKeepsValue(t *testing.T) {
 		t.Fatal("empty values should stay empty")
 	}
 }
+
+func TestMaskDegenerateValues(t *testing.T) {
+	cases := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"short phone", Phone("1234567"), "1*****7"},
+		{"tiny phone", Phone("1234"), "1**4"},
+		{"invalid email", Email("secret"), "***"},
+		{"empty local email", Email("@example.com"), "***"},
+		{"short id", IDCard("1234567"), "1*****7"},
+		{"tiny bank", BankCard("1234"), "****"},
+		{"short address", Address("北京市"), "北*市"},
+		{"tiny address", Address("北京"), "**"},
+	}
+	for _, test := range cases {
+		if test.got != test.want {
+			t.Fatalf("%s: got %q, want %q", test.name, test.got, test.want)
+		}
+	}
+}

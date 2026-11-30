@@ -17,6 +17,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/scope"
@@ -168,6 +169,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		return s.policy.ReplaceRolePermissions(ctx, tx, input.Code, input.PermissionCodes)
 	})
 	if err != nil {
+		if dberr.IsDuplicateKey(err) {
+			return 0, gerror.NewCode(consts.CodeConflict, "角色编码已存在")
+		}
 		return 0, err
 	}
 	if err = s.policy.ReloadAfter(ctx, "role create"); err != nil {

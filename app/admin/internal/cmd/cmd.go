@@ -50,6 +50,7 @@ var (
 // NewServer builds the HTTP server with middleware and routes. It does not
 // start listening, so tests can bind it to a random port.
 func NewServer() *ghttp.Server {
+	g.Log().SetCtxKeys("request_id")
 	s := g.Server()
 	if strings.EqualFold(os.Getenv("ENABLE_SWAGGER"), "false") {
 		s.SetSwaggerPath("")

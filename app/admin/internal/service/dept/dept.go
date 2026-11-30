@@ -13,6 +13,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/do"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
 )
 
@@ -99,6 +100,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		Status:   input.Status,
 	}).InsertAndGetId()
 	if err != nil {
+		if dberr.IsDuplicateKey(err) {
+			return 0, gerror.NewCode(consts.CodeConflict, "部门编码已存在")
+		}
 		return 0, err
 	}
 	s.record(ctx, "dept.create", id, nil)

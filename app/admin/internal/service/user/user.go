@@ -19,6 +19,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/auth"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dberr"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/mask"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/reqctx"
@@ -92,10 +93,15 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 	if query.PageSize > 100 {
 		query.PageSize = 100
 	}
+	unmask := s.canUnmask(ctx)
 	model := dao.SysUser.Ctx(ctx)
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
-		model = model.Where("(username LIKE ? OR nickname LIKE ? OR email LIKE ? OR phone LIKE ?)", like, like, like, like)
+		if unmask {
+			model = model.Where("(username LIKE ? OR nickname LIKE ? OR email LIKE ? OR phone LIKE ?)", like, like, like, like)
+		} else {
+			model = model.Where("(username LIKE ? OR nickname LIKE ?)", like, like)
+		}
 	}
 	if query.Status != nil {
 		model = model.Where(dao.SysUser.Columns().Status, *query.Status)
@@ -112,7 +118,6 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 	if err = scoped.Page(query.Page, query.PageSize).OrderDesc(dao.SysUser.Columns().Id).Scan(&rows); err != nil {
 		return 0, nil, err
 	}
-	unmask := s.canUnmask(ctx)
 	views := make([]View, 0, len(rows))
 	for i := range rows {
 		view, err := s.toView(ctx, &rows[i], unmask)
@@ -122,7 +127,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 		views = append(views, view)
 	}
 	if unmask && len(views) > 0 {
-		s.recordSensitiveView(ctx, "user.list", "", map[string]any{"count": len(views)})
+		s.recordSensitiveView(ctx, "user", "", map[string]any{"scope": "list", "count": len(views)})
 	}
 	return total, views, nil
 }
@@ -216,7 +221,10 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		return s.policy.ReplaceUserRoles(ctx, tx, userID, input.Roles)
 	})
 	if err != nil {
-		return 0, gerror.NewCode(consts.CodeConflict, "创建用户失败")
+		if dberr.IsDuplicateKey(err) {
+			return 0, gerror.NewCode(consts.CodeConflict, "用户名已存在")
+		}
+		return 0, err
 	}
 	if err := s.policy.ReloadAfter(ctx, "user create"); err != nil {
 		return 0, err

@@ -79,10 +79,17 @@ func Middleware(r *ghttp.Request) {
 }
 
 func mapError(r *ghttp.Request, err error) (consts.BizCode, string) {
+	code, message := mapErrorCode(err)
+	if code == consts.CodeInternalError || code == consts.CodeDatabaseError {
+		g.Log().Error(r.Context(), err)
+	}
+	return code, message
+}
+
+func mapErrorCode(err error) (consts.BizCode, string) {
 	code := gerror.Code(err)
 	if bizCode, ok := code.(consts.BizCode); ok {
 		if bizCode == consts.CodeInternalError || bizCode == consts.CodeDatabaseError {
-			g.Log().Error(r.Context(), err)
 			return bizCode, bizCode.Message()
 		}
 		return bizCode, err.Error()
@@ -95,12 +102,10 @@ func mapError(r *ghttp.Request, err error) (consts.BizCode, string) {
 	case gcode.CodeNotFound.Code():
 		return consts.CodeNotFound, consts.CodeNotFound.Message()
 	case gcode.CodeNotAuthorized.Code():
-		return consts.CodeForbidden, consts.CodeForbidden.Message()
+		return consts.CodeTokenInvalid, consts.CodeTokenInvalid.Message()
 	case gcode.CodeInternalError.Code(), gcode.CodeUnknown.Code():
-		g.Log().Error(r.Context(), err)
 		return consts.CodeInternalError, consts.CodeInternalError.Message()
 	default:
-		g.Log().Error(r.Context(), err)
 		return consts.CodeInternalError, consts.CodeInternalError.Message()
 	}
 }

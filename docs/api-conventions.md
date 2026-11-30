@@ -10,6 +10,7 @@
 
 - 使用 GoFrame `gerror` 与 `gcode`，错误码定义集中在 `internal/consts`。
 - 业务码是稳定字符串，格式为 `DOMAIN_REASON`，例如 `AUTH_TOKEN_EXPIRED`、`RBAC_ROLE_IN_USE`、`VALIDATION_INVALID_PHONE`。
+- v1 首次发布后，已发布业务码视为冻结；当前统一为 `DOMAIN_REASON`，发布后不得仅因文案或命名偏好改名。
 - 文案可国际化，业务码不可随文案变化；禁止把数据库错误、堆栈或内部路径返回给客户端。
 
 ## 错误处理
