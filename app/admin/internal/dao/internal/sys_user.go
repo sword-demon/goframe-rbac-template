@@ -27,6 +27,9 @@ type SysUserColumns struct {
 	Nickname           string //
 	Email              string //
 	Phone              string //
+	IdCard             string //
+	BankCard           string //
+	Address            string //
 	Status             string //
 	MustChangePassword string //
 	FailedLoginCount   string //
@@ -45,6 +48,9 @@ var sysUserColumns = SysUserColumns{
 	Nickname:           "nickname",
 	Email:              "email",
 	Phone:              "phone",
+	IdCard:             "id_card",
+	BankCard:           "bank_card",
+	Address:            "address",
 	Status:             "status",
 	MustChangePassword: "must_change_password",
 	FailedLoginCount:   "failed_login_count",

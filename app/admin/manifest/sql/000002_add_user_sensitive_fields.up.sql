@@ -1,0 +1,4 @@
+ALTER TABLE `sys_user`
+  ADD COLUMN `id_card` VARCHAR(32) NOT NULL DEFAULT '' AFTER `phone`,
+  ADD COLUMN `bank_card` VARCHAR(32) NOT NULL DEFAULT '' AFTER `id_card`,
+  ADD COLUMN `address` VARCHAR(255) NOT NULL DEFAULT '' AFTER `bank_card`;

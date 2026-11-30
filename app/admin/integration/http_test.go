@@ -34,6 +34,7 @@ type apiResponse struct {
 	message string
 	data    json.RawMessage
 	raw     string
+	header  http.Header
 	cookies []*http.Cookie
 }
 
@@ -52,12 +53,28 @@ func newAPIClient() *apiClient {
 }
 
 func (c *apiClient) do(method, path string, body any, accessToken, cookie string, origin ...string) (*apiResponse, error) {
-	var reader io.Reader
+	var payload []byte
 	if body != nil {
-		payload, err := json.Marshal(body)
+		encoded, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
+		payload = encoded
+	}
+	return c.doPayload(method, path, payload, true, accessToken, cookie, origin...)
+}
+
+func (c *apiClient) doRaw(method, path, raw, accessToken, cookie string, origin ...string) (*apiResponse, error) {
+	return c.doPayload(method, path, []byte(raw), true, accessToken, cookie, origin...)
+}
+
+func (c *apiClient) doRawNoType(method, path, raw, accessToken, cookie string, origin ...string) (*apiResponse, error) {
+	return c.doPayload(method, path, []byte(raw), false, accessToken, cookie, origin...)
+}
+
+func (c *apiClient) doPayload(method, path string, payload []byte, jsonType bool, accessToken, cookie string, origin ...string) (*apiResponse, error) {
+	var reader io.Reader
+	if payload != nil {
 		reader = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(context.Background(), method, baseURL+path, reader)
@@ -65,7 +82,7 @@ func (c *apiClient) do(method, path string, body any, accessToken, cookie string
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if payload != nil && jsonType {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if accessToken != "" {
@@ -91,6 +108,7 @@ func (c *apiClient) do(method, path string, body any, accessToken, cookie string
 		path:    path,
 		status:  resp.StatusCode,
 		raw:     string(raw),
+		header:  resp.Header.Clone(),
 		cookies: resp.Cookies(),
 	}
 	var envelope struct {
@@ -125,6 +143,14 @@ func expect(t *testing.T, res *apiResponse, status int, code string) {
 			"%s %s: status=%d want=%d, code=%q want=%q, body=%s",
 			res.method, res.path, res.status, status, res.code, code, res.raw,
 		)
+	}
+	expectRequestID(t, res)
+}
+
+func expectRequestID(t *testing.T, res *apiResponse) {
+	t.Helper()
+	if res.header.Get("X-Request-Id") == "" {
+		t.Fatalf("%s %s: missing X-Request-Id, headers=%v", res.method, res.path, res.header)
 	}
 }
 
@@ -294,9 +320,10 @@ func expectCreated(t *testing.T, res *apiResponse) {
 	if res == nil {
 		t.Fatal("create: no response")
 	}
-	if (res.status != http.StatusOK && res.status != http.StatusCreated) || res.code != "OK" {
-		t.Fatalf("create: status=%d want 200/201, code=%q want OK, body=%s", res.status, res.code, res.raw)
+	if res.status != http.StatusCreated || res.code != "OK" {
+		t.Fatalf("create: status=%d want 201, code=%q want OK, body=%s", res.status, res.code, res.raw)
 	}
+	expectRequestID(t, res)
 }
 
 func uniqueUsername(prefix string) string {

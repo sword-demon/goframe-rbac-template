@@ -33,6 +33,9 @@ func (c *ControllerV1) Get(ctx context.Context, req *v1.GetReq) (*v1.GetRes, err
 		Nickname:           item.Nickname,
 		Email:              item.Email,
 		Phone:              item.Phone,
+		IdCard:             item.IdCard,
+		BankCard:           item.BankCard,
+		Address:            item.Address,
 		MustChangePassword: item.MustChangePassword,
 	}}, nil
 }
@@ -46,6 +49,9 @@ func (c *ControllerV1) Update(ctx context.Context, req *v1.UpdateReq) (*v1.Updat
 		Nickname: req.Nickname,
 		Email:    req.Email,
 		Phone:    req.Phone,
+		IdCard:   req.IdCard,
+		BankCard: req.BankCard,
+		Address:  req.Address,
 	}); err != nil {
 		return nil, err
 	}

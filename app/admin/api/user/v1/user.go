@@ -8,6 +8,9 @@ type UserItem struct {
 	Nickname           string   `json:"nickname"`
 	Email              string   `json:"email"`
 	Phone              string   `json:"phone"`
+	IdCard             string   `json:"idCard"`
+	BankCard           string   `json:"bankCard"`
+	Address            string   `json:"address"`
 	Status             int      `json:"status"`
 	MustChangePassword bool     `json:"mustChangePassword"`
 	Roles              []string `json:"roles"`
@@ -30,11 +33,14 @@ type ListRes struct {
 
 type CreateReq struct {
 	g.Meta   `path:"/users" method:"post" tags:"User" summary:"新增用户"`
-	Username string   `json:"username" v:"required#请输入用户名"`
+	Username string   `json:"username" v:"required|max-length:64#请输入用户名|用户名最多64个字符"`
 	Password string   `json:"password" v:"required#请输入初始密码"`
-	Nickname string   `json:"nickname"`
-	Email    string   `json:"email"`
-	Phone    string   `json:"phone"`
+	Nickname string   `json:"nickname" v:"max-length:64#昵称最多64个字符"`
+	Email    string   `json:"email" v:"max-length:128#邮箱最多128个字符"`
+	Phone    string   `json:"phone" v:"max-length:32#手机号最多32个字符"`
+	IdCard   string   `json:"idCard" v:"max-length:32#身份证号最多32个字符"`
+	BankCard string   `json:"bankCard" v:"max-length:32#银行卡号最多32个字符"`
+	Address  string   `json:"address" v:"max-length:255#地址最多255个字符"`
 	Roles    []string `json:"roles"`
 	DeptIDs  []int64  `json:"deptIds"`
 }
@@ -54,10 +60,13 @@ type GetRes struct {
 
 type UpdateReq struct {
 	g.Meta   `path:"/users/{id}" method:"put" tags:"User" summary:"编辑用户"`
-	Id       int64  `json:"id"`
-	Nickname string `json:"nickname"`
-	Email    string `json:"email"`
-	Phone    string `json:"phone"`
+	Id       int64   `json:"id"`
+	Nickname *string `json:"nickname" v:"max-length:64#昵称最多64个字符"`
+	Email    *string `json:"email" v:"max-length:128#邮箱最多128个字符"`
+	Phone    *string `json:"phone" v:"max-length:32#手机号最多32个字符"`
+	IdCard   *string `json:"idCard" v:"max-length:32#身份证号最多32个字符"`
+	BankCard *string `json:"bankCard" v:"max-length:32#银行卡号最多32个字符"`
+	Address  *string `json:"address" v:"max-length:255#地址最多255个字符"`
 }
 
 type UpdateRes struct{}

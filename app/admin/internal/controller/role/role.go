@@ -4,6 +4,7 @@ import (
 	"context"
 
 	v1 "github.com/sword-demon/goframe-rbac-template/app/admin/api/role/v1"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/middleware/response"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/container"
 	roleService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/role"
@@ -43,6 +44,7 @@ func (c *ControllerV1) Create(ctx context.Context, req *v1.CreateReq) (*v1.Creat
 	if err != nil {
 		return nil, err
 	}
+	response.SetCreated(ctx)
 	return &v1.CreateRes{Id: id}, nil
 }
 

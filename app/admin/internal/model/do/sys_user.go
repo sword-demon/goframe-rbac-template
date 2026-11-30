@@ -18,6 +18,9 @@ type SysUser struct {
 	Nickname           any         //
 	Email              any         //
 	Phone              any         //
+	IdCard             any         //
+	BankCard           any         //
+	Address            any         //
 	Status             any         //
 	MustChangePassword any         //
 	FailedLoginCount   any         //

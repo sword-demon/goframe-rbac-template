@@ -16,6 +16,9 @@ type SysUser struct {
 	Nickname           string      `json:"nickname"           orm:"nickname"             description:""` //
 	Email              string      `json:"email"              orm:"email"                description:""` //
 	Phone              string      `json:"phone"              orm:"phone"                description:""` //
+	IdCard             string      `json:"idCard"             orm:"id_card"              description:""` //
+	BankCard           string      `json:"bankCard"           orm:"bank_card"            description:""` //
+	Address            string      `json:"address"            orm:"address"              description:""` //
 	Status             int         `json:"status"             orm:"status"               description:""` //
 	MustChangePassword int         `json:"mustChangePassword" orm:"must_change_password" description:""` //
 	FailedLoginCount   int         `json:"failedLoginCount"   orm:"failed_login_count"   description:""` //

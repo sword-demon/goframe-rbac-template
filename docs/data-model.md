@@ -10,7 +10,7 @@
 
 ## 核心表
 
-**`sys_user`**: `id`、`username`、`password_hash`、`nickname`、`email`、`phone`、`status`、`must_change_password`、`failed_login_count`、`locked_until`、`last_login_at`、`created_at`、`updated_at`、`deleted_at`。唯一键 `(username, deleted_at)`。
+**`sys_user`**: `id`、`username`、`password_hash`、`nickname`、`email`、`phone`、`id_card`、`bank_card`、`address`、`status`、`must_change_password`、`failed_login_count`、`locked_until`、`last_login_at`、`created_at`、`updated_at`、`deleted_at`。唯一键 `(username, deleted_at)`。`id_card`、`bank_card`、`address` 与 `email`、`phone` 一样默认脱敏。
 
 **`sys_dept`**: `id`、`parent_id`、`name`、`code`、`sort`、`status`、`created_at`、`updated_at`、`deleted_at`。唯一键 `(code, deleted_at)`，索引 `parent_id`。
 

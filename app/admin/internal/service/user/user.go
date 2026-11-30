@@ -39,6 +39,9 @@ type View struct {
 	Nickname           string   `json:"nickname"`
 	Email              string   `json:"email"`
 	Phone              string   `json:"phone"`
+	IdCard             string   `json:"idCard"`
+	BankCard           string   `json:"bankCard"`
+	Address            string   `json:"address"`
 	Status             int      `json:"status"`
 	MustChangePassword bool     `json:"mustChangePassword"`
 	Roles              []string `json:"roles"`
@@ -52,14 +55,20 @@ type CreateInput struct {
 	Nickname string
 	Email    string
 	Phone    string
+	IdCard   string
+	BankCard string
+	Address  string
 	Roles    []string
 	DeptIDs  []int64
 }
 
 type UpdateInput struct {
-	Nickname string
-	Email    string
-	Phone    string
+	Nickname *string
+	Email    *string
+	Phone    *string
+	IdCard   *string
+	BankCard *string
+	Address  *string
 }
 
 type Service struct {
@@ -91,7 +100,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 	if query.Status != nil {
 		model = model.Where(dao.SysUser.Columns().Status, *query.Status)
 	}
-	scoped, err := s.scope.Apply(ctx, model, "user")
+	scoped, err := s.scope.Apply(ctx, model, scope.ResourceUser)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -113,14 +122,30 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 		views = append(views, view)
 	}
 	if unmask && len(views) > 0 {
-		s.recordSensitiveView(ctx, "user.list", map[string]any{"count": len(views)})
+		s.recordSensitiveView(ctx, "user.list", "", map[string]any{"count": len(views)})
 	}
 	return total, views, nil
 }
 
 func (s *Service) Get(ctx context.Context, id int64) (*View, error) {
+	row, err := s.getScoped(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	unmask := s.canUnmask(ctx)
+	view, err := s.toView(ctx, row, unmask)
+	if err != nil {
+		return nil, err
+	}
+	if unmask {
+		s.recordSensitiveView(ctx, "user", g.NewVar(row.Id).String(), map[string]any{"userId": row.Id})
+	}
+	return &view, nil
+}
+
+func (s *Service) getScoped(ctx context.Context, id int64) (*entity.SysUser, error) {
 	model := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id)
-	scoped, err := s.scope.Apply(ctx, model, "user")
+	scoped, err := s.scope.Apply(ctx, model, scope.ResourceUser)
 	if err != nil {
 		return nil, err
 	}
@@ -131,15 +156,7 @@ func (s *Service) Get(ctx context.Context, id int64) (*View, error) {
 	if row.Id == 0 {
 		return nil, gerror.NewCode(consts.CodeNotFound, "用户不存在")
 	}
-	unmask := s.canUnmask(ctx)
-	view, err := s.toView(ctx, &row, unmask)
-	if err != nil {
-		return nil, err
-	}
-	if unmask {
-		s.recordSensitiveView(ctx, "user", map[string]any{"userId": row.Id})
-	}
-	return &view, nil
+	return &row, nil
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) {
@@ -182,6 +199,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 			Nickname:           input.Nickname,
 			Email:              input.Email,
 			Phone:              input.Phone,
+			IdCard:             input.IdCard,
+			BankCard:           input.BankCard,
+			Address:            input.Address,
 			Status:             1,
 			MustChangePassword: 1,
 		}).InsertAndGetId()
@@ -206,14 +226,21 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 }
 
 func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error {
-	if _, err := s.Get(ctx, id); err != nil {
+	if _, err := s.getScoped(ctx, id); err != nil {
 		return err
 	}
-	_, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Data(do.SysUser{
-		Nickname: input.Nickname,
-		Email:    input.Email,
-		Phone:    input.Phone,
-	}).Update()
+	if !anySet(input.Nickname, input.Email, input.Phone, input.IdCard, input.BankCard, input.Address) {
+		return gerror.NewCode(consts.CodeValidationFailed, "没有可更新的字段")
+	}
+	data := do.SysUser{
+		Nickname: deref(input.Nickname),
+		Email:    deref(input.Email),
+		Phone:    deref(input.Phone),
+		IdCard:   deref(input.IdCard),
+		BankCard: deref(input.BankCard),
+		Address:  deref(input.Address),
+	}
+	_, err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Data(data).Update()
 	if err != nil {
 		return err
 	}
@@ -225,15 +252,8 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if current, ok := reqctx.UserFrom(ctx); ok && current.ID == id {
 		return gerror.NewCode(consts.CodeConflict, "不能删除自己")
 	}
-	if _, err := s.Get(ctx, id); err != nil {
+	if _, err := s.getScoped(ctx, id); err != nil {
 		return err
-	}
-	var target entity.SysUser
-	if err := dao.SysUser.Ctx(ctx).Where(dao.SysUser.Columns().Id, id).Scan(&target); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if target.Id == 0 {
-		return gerror.NewCode(consts.CodeNotFound, "用户不存在")
 	}
 	roles, err := s.policy.RolesForUser(ctx, id)
 	if err != nil {
@@ -275,7 +295,7 @@ func (s *Service) SetStatus(ctx context.Context, id int64, status int) error {
 	if current, ok := reqctx.UserFrom(ctx); ok && current.ID == id && status != 1 {
 		return gerror.NewCode(consts.CodeConflict, "不能禁用自己")
 	}
-	if _, err := s.Get(ctx, id); err != nil {
+	if _, err := s.getScoped(ctx, id); err != nil {
 		return err
 	}
 	if status != 0 && status != 1 {
@@ -292,7 +312,7 @@ func (s *Service) SetStatus(ctx context.Context, id int64, status int) error {
 }
 
 func (s *Service) ResetPassword(ctx context.Context, id int64, password string) error {
-	if _, err := s.Get(ctx, id); err != nil {
+	if _, err := s.getScoped(ctx, id); err != nil {
 		return err
 	}
 	if len([]rune(password)) < 12 {
@@ -353,7 +373,7 @@ func (s *Service) SetRoles(ctx context.Context, id int64, roles []string) error 
 }
 
 func (s *Service) SetDepts(ctx context.Context, id int64, deptIDs []int64) error {
-	if _, err := s.Get(ctx, id); err != nil {
+	if _, err := s.getScoped(ctx, id); err != nil {
 		return err
 	}
 	if err := s.ensureDeptScope(ctx, deptIDs); err != nil {
@@ -394,8 +414,10 @@ func (s *Service) toView(ctx context.Context, row *entity.SysUser, unmask bool) 
 		deptIDs = append(deptIDs, dept.DeptId)
 	}
 	email, phone := row.Email, row.Phone
+	idCard, bankCard, address := row.IdCard, row.BankCard, row.Address
 	if !unmask {
 		email, phone = mask.Email(email), mask.Phone(phone)
+		idCard, bankCard, address = mask.IDCard(idCard), mask.BankCard(bankCard), mask.Address(address)
 	}
 	createdAt := ""
 	if row.CreatedAt != nil {
@@ -407,6 +429,9 @@ func (s *Service) toView(ctx context.Context, row *entity.SysUser, unmask bool) 
 		Nickname:           row.Nickname,
 		Email:              email,
 		Phone:              phone,
+		IdCard:             idCard,
+		BankCard:           bankCard,
+		Address:            address,
 		Status:             row.Status,
 		MustChangePassword: row.MustChangePassword == 1,
 		Roles:              roles,
@@ -420,7 +445,7 @@ func (s *Service) canUnmask(ctx context.Context) bool {
 	return err == nil && allowed
 }
 
-func (s *Service) recordSensitiveView(ctx context.Context, resource string, detail map[string]any) {
+func (s *Service) recordSensitiveView(ctx context.Context, resource, resourceID string, detail map[string]any) {
 	actor, _ := reqctx.UserFrom(ctx)
 	if actor == nil || s.audit == nil {
 		return
@@ -430,6 +455,7 @@ func (s *Service) recordSensitiveView(ctx context.Context, resource string, deta
 		ActorUsername: actor.Username,
 		Action:        "user.sensitive.view",
 		Resource:      resource,
+		ResourceID:    resourceID,
 		Result:        "success",
 		Detail:        detail,
 	})
@@ -511,4 +537,20 @@ func (s *Service) ensureDeptScope(ctx context.Context, deptIDs []int64) error {
 		}
 	}
 	return nil
+}
+
+func anySet(values ...*string) bool {
+	for _, value := range values {
+		if value != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func deref(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }

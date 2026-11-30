@@ -21,6 +21,7 @@ import (
 	roleController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/role"
 	userController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/user"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/middleware/auth"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/middleware/requestfmt"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/middleware/response"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/container"
 )
@@ -54,7 +55,7 @@ func NewServer() *ghttp.Server {
 		s.SetSwaggerPath("")
 		s.SetOpenApiPath("")
 	}
-	s.Use(response.Middleware)
+	s.Use(response.Middleware, requestfmt.Middleware)
 	s.BindHandler("/healthz", health.Liveness)
 	s.BindHandler("/readyz", health.Readiness)
 	s.Group("/api/v1", func(group *ghttp.RouterGroup) {

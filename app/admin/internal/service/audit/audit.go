@@ -123,7 +123,7 @@ func (s *Service) List(ctx context.Context, query Query) (int, []entity.SysAudit
 	if query.End != nil {
 		model = model.WhereLTE(dao.SysAuditLog.Columns().CreatedAt, gtime.NewFromTime(query.End.UTC()))
 	}
-	scoped, err := s.scope.Apply(ctx, model, "audit")
+	scoped, err := s.scope.Apply(ctx, model, scope.ResourceAudit)
 	if err != nil {
 		return 0, nil, err
 	}

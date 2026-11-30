@@ -4,6 +4,7 @@ import (
 	"context"
 
 	v1 "github.com/sword-demon/goframe-rbac-template/app/admin/api/user/v1"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/middleware/response"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/authz"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/container"
 	userService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/user"
@@ -45,12 +46,16 @@ func (c *ControllerV1) Create(ctx context.Context, req *v1.CreateReq) (*v1.Creat
 		Nickname: req.Nickname,
 		Email:    req.Email,
 		Phone:    req.Phone,
+		IdCard:   req.IdCard,
+		BankCard: req.BankCard,
+		Address:  req.Address,
 		Roles:    req.Roles,
 		DeptIDs:  req.DeptIDs,
 	})
 	if err != nil {
 		return nil, err
 	}
+	response.SetCreated(ctx)
 	return &v1.CreateRes{Id: id}, nil
 }
 
@@ -73,6 +78,9 @@ func (c *ControllerV1) Update(ctx context.Context, req *v1.UpdateReq) (*v1.Updat
 		Nickname: req.Nickname,
 		Email:    req.Email,
 		Phone:    req.Phone,
+		IdCard:   req.IdCard,
+		BankCard: req.BankCard,
+		Address:  req.Address,
 	}); err != nil {
 		return nil, err
 	}
@@ -136,6 +144,9 @@ func toItem(item userService.View) v1.UserItem {
 		Nickname:           item.Nickname,
 		Email:              item.Email,
 		Phone:              item.Phone,
+		IdCard:             item.IdCard,
+		BankCard:           item.BankCard,
+		Address:            item.Address,
 		Status:             item.Status,
 		MustChangePassword: item.MustChangePassword,
 		Roles:              item.Roles,

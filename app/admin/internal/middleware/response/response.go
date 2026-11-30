@@ -1,6 +1,7 @@
 package response
 
 import (
+	"context"
 	"mime"
 	"net/http"
 
@@ -21,6 +22,13 @@ type Response struct {
 }
 
 var streamContentTypes = []string{"text/event-stream", "application/octet-stream", "multipart/x-mixed-replace"}
+
+// SetCreated marks a successful create response with HTTP 201.
+func SetCreated(ctx context.Context) {
+	if request := g.RequestFromCtx(ctx); request != nil {
+		request.Response.Status = http.StatusCreated
+	}
+}
 
 // Middleware writes the unified response envelope and maps errors to HTTP status.
 func Middleware(r *ghttp.Request) {
@@ -57,10 +65,9 @@ func Middleware(r *ghttp.Request) {
 	} else if statusCode >= http.StatusBadRequest {
 		code, message = consts.CodeBadRequest, http.StatusText(statusCode)
 	}
-	if err == nil && statusCode == 0 {
-		statusCode = http.StatusOK
-	}
-	if statusCode < http.StatusBadRequest {
+	if err != nil {
+		statusCode = code.HTTPStatus()
+	} else if statusCode == 0 {
 		statusCode = code.HTTPStatus()
 	}
 	r.Response.Status = statusCode
@@ -81,7 +88,9 @@ func mapError(r *ghttp.Request, err error) (consts.BizCode, string) {
 		return bizCode, err.Error()
 	}
 	switch code.Code() {
-	case gcode.CodeValidationFailed.Code(), gcode.CodeInvalidParameter.Code():
+	case gcode.CodeInvalidParameter.Code():
+		return consts.CodeBadRequest, consts.CodeBadRequest.Message()
+	case gcode.CodeValidationFailed.Code():
 		return consts.CodeValidationFailed, err.Error()
 	case gcode.CodeNotFound.Code():
 		return consts.CodeNotFound, consts.CodeNotFound.Message()

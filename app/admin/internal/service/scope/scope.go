@@ -4,12 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
-	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 
-	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/consts"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/dao"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
@@ -22,6 +21,13 @@ const (
 	TypeDept            = "DEPT"
 	TypeDeptAndChildren = "DEPT_AND_CHILDREN"
 	TypeCustomDepts     = "CUSTOM_DEPTS"
+)
+
+type Resource string
+
+const (
+	ResourceUser  Resource = "user"
+	ResourceAudit Resource = "audit"
 )
 
 type Scope struct {
@@ -105,11 +111,15 @@ func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 		}
 	} else if hasDeptScope {
 		result.Type = TypeDept
+	} else if result.IncludeSelf {
+		result.Type = TypeSelf
+	} else {
+		result.Type = TypeDept
 	}
 	return result, nil
 }
 
-func (s *Service) Apply(ctx context.Context, model *gdb.Model, resource string) (*gdb.Model, error) {
+func (s *Service) Apply(ctx context.Context, model *gdb.Model, resource Resource) (*gdb.Model, error) {
 	scope, err := s.Resolve(ctx, mustUserID(ctx))
 	if err != nil {
 		return nil, err
@@ -119,77 +129,77 @@ func (s *Service) Apply(ctx context.Context, model *gdb.Model, resource string) 
 	}
 	if scope.Type == TypeSelf {
 		switch resource {
-		case "user":
+		case ResourceUser:
 			return model.Where(dao.SysUser.Columns().Id, scope.UserID), nil
-		case "audit":
+		case ResourceAudit:
 			return model.Where(dao.SysAuditLog.Columns().ActorId, scope.UserID), nil
 		default:
 			return model.Where("created_by", scope.UserID), nil
 		}
 	}
-	if len(scope.DeptIDs) == 0 && !scope.IncludeSelf {
-		return model.Where("1=0"), nil
-	}
 	switch resource {
-	case "user":
-		if len(scope.DeptIDs) == 0 {
-			return model.Where(dao.SysUser.Columns().Id, scope.UserID), nil
-		}
-		var rows []entity.SysUserDept
-		if err = dao.SysUserDept.Ctx(ctx).
-			WhereIn(dao.SysUserDept.Columns().DeptId, scope.DeptIDs).
-			Fields(dao.SysUserDept.Columns().UserId).
-			Scan(&rows); err != nil {
-			return nil, err
-		}
-		userIDs := make([]int64, 0, len(rows))
-		for _, row := range rows {
-			userIDs = append(userIDs, row.UserId)
-		}
-		if scope.IncludeSelf {
-			userIDs = append(userIDs, scope.UserID)
-		}
-		if len(userIDs) == 0 {
-			return model.Where("1=0"), nil
-		}
-		return model.WhereIn(dao.SysUser.Columns().Id, userIDs), nil
-	case "audit":
-		if len(scope.DeptIDs) == 0 {
-			return model.Where(dao.SysAuditLog.Columns().ActorId, scope.UserID), nil
-		}
-		var rows []entity.SysAuditLogDept
-		if err = dao.SysAuditLogDept.Ctx(ctx).
-			WhereIn(dao.SysAuditLogDept.Columns().DeptId, scope.DeptIDs).
-			Fields(dao.SysAuditLogDept.Columns().AuditLogId).
-			Scan(&rows); err != nil {
-			return nil, err
-		}
-		logIDs := make([]int64, 0, len(rows))
-		for _, row := range rows {
-			logIDs = append(logIDs, row.AuditLogId)
-		}
-		if scope.IncludeSelf {
-			var selfRows []entity.SysAuditLog
-			if err = dao.SysAuditLog.Ctx(ctx).
-				Where(dao.SysAuditLog.Columns().ActorId, scope.UserID).
-				Fields(dao.SysAuditLog.Columns().Id).
-				Scan(&selfRows); err != nil {
-				return nil, gerror.WrapCode(consts.CodeDatabaseError, err, "读取本人审计日志失败")
-			}
-			for _, row := range selfRows {
-				logIDs = append(logIDs, row.Id)
-			}
-		}
-		if len(logIDs) == 0 {
-			return model.Where("1=0"), nil
-		}
-		return model.WhereIn(dao.SysAuditLog.Columns().Id, logIDs), nil
+	case ResourceUser:
+		return applyUserScope(model, scope), nil
+	case ResourceAudit:
+		return applyAuditScope(model, scope), nil
 	default:
-		if len(scope.DeptIDs) == 0 {
-			return model.Where("1=0"), nil
-		}
-		return model.WhereIn("dept_id", scope.DeptIDs), nil
+		return applyDefaultScope(model, scope), nil
 	}
+}
+
+func applyUserScope(model *gdb.Model, scope *Scope) *gdb.Model {
+	if len(scope.DeptIDs) == 0 {
+		if scope.IncludeSelf {
+			return model.Where(dao.SysUser.Columns().Id, scope.UserID)
+		}
+		return model.Where("1=0")
+	}
+	marks, args := placeholders(scope.DeptIDs)
+	if scope.IncludeSelf {
+		condition := "(sys_user.id = ? OR sys_user.id IN (SELECT user_id FROM sys_user_dept WHERE dept_id IN (" + marks + ")))"
+		return model.Where(condition, append([]any{scope.UserID}, args...)...)
+	}
+	return model.Where("sys_user.id IN (SELECT user_id FROM sys_user_dept WHERE dept_id IN ("+marks+"))", args...)
+}
+
+func applyAuditScope(model *gdb.Model, scope *Scope) *gdb.Model {
+	if len(scope.DeptIDs) == 0 {
+		if scope.IncludeSelf {
+			return model.Where(dao.SysAuditLog.Columns().ActorId, scope.UserID)
+		}
+		return model.Where("1=0")
+	}
+	marks, args := placeholders(scope.DeptIDs)
+	if scope.IncludeSelf {
+		condition := "(sys_audit_log.actor_id = ? OR sys_audit_log.id IN (SELECT audit_log_id FROM sys_audit_log_dept WHERE dept_id IN (" + marks + ")))"
+		return model.Where(condition, append([]any{scope.UserID}, args...)...)
+	}
+	return model.Where("sys_audit_log.id IN (SELECT audit_log_id FROM sys_audit_log_dept WHERE dept_id IN ("+marks+"))", args...)
+}
+
+func applyDefaultScope(model *gdb.Model, scope *Scope) *gdb.Model {
+	if len(scope.DeptIDs) == 0 {
+		if scope.IncludeSelf {
+			return model.Where("created_by", scope.UserID)
+		}
+		return model.Where("1=0")
+	}
+	marks, args := placeholders(scope.DeptIDs)
+	if scope.IncludeSelf {
+		condition := "(dept_id IN (" + marks + ") OR created_by = ?)"
+		return model.Where(condition, append(args, scope.UserID)...)
+	}
+	return model.Where("dept_id IN ("+marks+")", args...)
+}
+
+func placeholders(ids []int64) (string, []any) {
+	marks := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		marks[i] = "?"
+		args[i] = id
+	}
+	return strings.Join(marks, ","), args
 }
 
 func (s *Service) userDeptIDs(ctx context.Context, userID int64) ([]int64, error) {
