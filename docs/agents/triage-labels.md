@@ -1,9 +1,11 @@
 # Triage Labels
 
-The engineering skills use five canonical triage roles.
+The engineering skills use two canonical category roles and five state roles. Every triaged issue carries exactly one of each.
 
 | Role | Label | Meaning |
 | --- | --- | --- |
+| bug | `bug` | Something is broken |
+| enhancement | `enhancement` | New feature or improvement |
 | needs-triage | `needs-triage` | Maintainer needs to evaluate this issue |
 | needs-info | `needs-info` | Waiting on reporter for more information |
 | ready-for-agent | `ready-for-agent` | Fully specified, ready for an AFK agent |
