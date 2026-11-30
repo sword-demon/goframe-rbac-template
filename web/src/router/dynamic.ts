@@ -13,26 +13,34 @@ interface InstalledRoutes {
 
 const installedByRouter = new WeakMap<Router, InstalledRoutes>()
 
-export function buildDynamicRoutes(menus: MenuNode[]): RouteRecordRaw[] {
-  return filterInstallableMenus(menus).routes
-}
+const reservedPaths = new Set([
+  '/',
+  '/login',
+  '/profile',
+  '/welcome',
+  '/403',
+  '/404',
+])
 
-function filterInstallableMenus(menus: MenuNode[]): {
-  routes: RouteRecordRaw[]
-  visible: MenuNode[]
-} {
+export function buildDynamicRoutes(menus: MenuNode[]): RouteRecordRaw[] {
   const routes: RouteRecordRaw[] = []
   const seen = new Set<string>()
 
-  const visit = (nodes: MenuNode[]): MenuNode[] => {
-    const kept: MenuNode[] = []
+  const visit = (nodes: MenuNode[]) => {
     for (const node of nodes) {
       const path = normalizeRoutePath(node.path)
+      if (reservedPaths.has(path)) {
+        continue
+      }
       const entry = catalogEntryForPath(path)
       const component =
         componentForMenu(node.component) ??
         (entry ? componentForMenu(entry.component) : undefined)
-      const children = node.children?.length ? visit(node.children) : []
+      if (!component && node.component !== 'Layout') {
+        console.warn(
+          `[router] menu ${node.path} uses unknown component ${node.component}`
+        )
+      }
       if (component && !seen.has(path)) {
         seen.add(path)
         routes.push({
@@ -44,24 +52,30 @@ function filterInstallableMenus(menus: MenuNode[]): {
           },
         })
       }
-      if (component || children.length) {
-        kept.push({ ...node, children: children.length ? children : undefined })
+      if (node.children?.length) {
+        visit(node.children)
       }
     }
-    return kept
   }
 
-  return { routes, visible: visit(menus) }
-}
-
-export function filterVisibleMenus(menus: MenuNode[]): MenuNode[] {
-  return filterInstallableMenus(menus).visible
+  visit(menus)
+  return routes
 }
 
 function signatureOf(routes: RouteRecordRaw[]): string {
-  return JSON.stringify(
-    routes.map((route) => [route.name, route.path, route.meta?.title ?? ''])
-  )
+  return routes
+    .map(
+      (route) =>
+        `${String(route.name)}|${route.path}|${route.meta?.title ?? ''}|${componentKey(route.component)}`
+    )
+    .join('\n')
+}
+
+function componentKey(component: RouteRecordRaw['component']): string {
+  if (typeof component === 'object' && component !== null) {
+    return String((component as { name?: string }).name ?? '')
+  }
+  return String(component ?? '')
 }
 
 export function installMenuRoutes(router: Router, menus: MenuNode[]): boolean {

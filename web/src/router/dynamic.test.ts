@@ -3,14 +3,14 @@ import {
   createRouter,
   type RouteRecordRaw,
 } from 'vue-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { MenuNode } from '../api/types'
 import {
   buildDynamicRoutes,
-  filterVisibleMenus,
   installMenuRoutes,
   resetMenuRoutes,
 } from './dynamic'
+import { filterVisibleMenus } from './menu'
 import { catalogEntryForPath } from './catalog'
 
 const Empty = { render: () => null }
@@ -98,6 +98,68 @@ describe('dynamic menu routes', () => {
     expect(visible[0].children?.map((node) => node.path)).toEqual([
       '/system/user',
     ])
+  })
+
+  it('replaces routes when the menu component changes on the same path', () => {
+    const router = testRouter()
+    const original = [{ ...menus[0], children: [menus[0].children![0]] }]
+    const swapped = [
+      {
+        ...menus[0],
+        children: [
+          {
+            ...menus[0].children![0],
+            component: 'system/role/index',
+          },
+        ],
+      },
+    ]
+
+    expect(installMenuRoutes(router, original)).toBe(true)
+    expect(installMenuRoutes(router, swapped)).toBe(true)
+
+    const route = router.getRoutes().find((item) => item.name === 'users')
+    expect(route?.components?.default).not.toBe(
+      router.getRoutes().find((item) => item.name === 'roles')?.components
+        ?.default
+    )
+  })
+
+  it('skips reserved static paths from menu data', () => {
+    const routes = buildDynamicRoutes([
+      {
+        id: 10,
+        parentId: 0,
+        name: '冲突',
+        path: '/login',
+        component: 'system/user/index',
+        icon: 'Setting',
+        sort: 1,
+      },
+    ])
+
+    expect(routes).toHaveLength(0)
+  })
+
+  it('warns instead of silently dropping menus with unknown components', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    filterVisibleMenus([
+      {
+        id: 11,
+        parentId: 0,
+        name: '拼错的组件',
+        path: '/broken',
+        component: 'system/does-not-exist/index',
+        icon: 'Setting',
+        sort: 1,
+      },
+    ])
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('system/does-not-exist/index')
+    )
+    warn.mockRestore()
   })
 
   it('installs routes idempotently and removes them on reset', () => {

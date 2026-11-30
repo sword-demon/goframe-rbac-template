@@ -5,17 +5,15 @@ import { createUnauthorizedRetryHandler } from './retry'
 import { clearAccessToken, getAccessToken, setAccessToken } from './token'
 import type { ApiResponse } from './types'
 
-const http = axios.create({
+const clientConfig = {
   baseURL: '/api/v1',
   withCredentials: true,
   timeout: 15000,
-})
+}
 
-const refreshClient = axios.create({
-  baseURL: '/api/v1',
-  withCredentials: true,
-  timeout: 15000,
-})
+const http = axios.create(clientConfig)
+
+const refreshClient = axios.create(clientConfig)
 
 const refreshAccessToken = createTokenRefresher(async () => {
   const response =

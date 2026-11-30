@@ -39,7 +39,7 @@
 import { ArrowDown, HomeFilled } from '@element-plus/icons-vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { filterVisibleMenus } from '../router/dynamic'
+import { filterVisibleMenus } from '../router/menu'
 import { logoutAndReset } from '../router/logout'
 import { useAuthStore } from '../stores/auth'
 import MenuTree from './MenuTree.vue'

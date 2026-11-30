@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import './router/types'
 
 declare module '*.vue' {
   import type { DefineComponent } from 'vue'

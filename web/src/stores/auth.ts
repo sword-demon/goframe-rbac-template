@@ -19,9 +19,14 @@ export const useAuthStore = defineStore('auth', {
     async login(username: string, password: string) {
       const data = await authApi.login(username, password, 'web')
       setAccessToken(data.accessToken)
-      this.authenticated = true
       this.user = data.user
-      await this.loadContext()
+      try {
+        await this.loadContext()
+      } catch (error) {
+        this.resetSession()
+        throw error
+      }
+      this.authenticated = true
       return data
     },
     async loadContext() {
@@ -29,29 +34,28 @@ export const useAuthStore = defineStore('auth', {
       this.user = me.user
       this.roles = me.roles
       this.permissions = me.permissions
-      const menus = await authApi.menus()
-      this.menus = menus.list
+      if (!me.user.mustChangePassword) {
+        const menus = await authApi.menus()
+        this.menus = menus.list
+      } else {
+        this.menus = []
+      }
     },
     async bootstrap() {
       if (this.bootstrapped) {
         return Boolean(this.user)
       }
       this.bootstrapped = true
-      if (!getAccessToken()) {
-        try {
+      try {
+        if (!getAccessToken()) {
           const data = await authApi.refresh()
           setAccessToken(data.accessToken)
-          this.authenticated = true
-        } catch {
-          return false
         }
-      }
-      try {
         await this.loadContext()
+        this.authenticated = true
         return true
       } catch {
-        clearAccessToken()
-        this.authenticated = false
+        this.resetSession()
         return false
       }
     },
@@ -61,19 +65,17 @@ export const useAuthStore = defineStore('auth', {
       )
     },
     async logout() {
-      try {
-        await authApi.logout()
-      } catch {
-        // Local session state still has to be cleared when the API fails.
-      } finally {
-        clearAccessToken()
-        this.authenticated = false
-        this.user = null
-        this.roles = []
-        this.permissions = []
-        this.menus = []
-        this.bootstrapped = false
-      }
+      await authApi.logout().catch(() => undefined)
+      this.resetSession()
+      this.bootstrapped = false
+    },
+    resetSession() {
+      clearAccessToken()
+      this.authenticated = false
+      this.user = null
+      this.roles = []
+      this.permissions = []
+      this.menus = []
     },
   },
 })

@@ -91,4 +91,27 @@ describe('unauthorized retry handler', () => {
     expect(options.redirectToLogin).toHaveBeenCalledTimes(1)
     expect(options.retry).not.toHaveBeenCalled()
   })
+
+  it('treats only exact auth paths as auth endpoints', async () => {
+    const options = handlerOptions()
+    const handler = createUnauthorizedRetryHandler(options)
+
+    await expect(
+      handler(unauthorized('/users?next=/auth/login'))
+    ).resolves.toEqual({ Authorization: 'Bearer fresh-token' })
+    expect(options.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the session when the retried request fails for a non-auth reason', async () => {
+    const options = handlerOptions({
+      retry: vi.fn().mockRejectedValue(new Error('server error')),
+    })
+    const handler = createUnauthorizedRetryHandler(options)
+
+    await expect(handler(unauthorized('/users'))).rejects.toThrow(
+      'server error'
+    )
+    expect(options.clearToken).not.toHaveBeenCalled()
+    expect(options.redirectToLogin).not.toHaveBeenCalled()
+  })
 })
