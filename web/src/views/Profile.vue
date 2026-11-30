@@ -50,9 +50,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authApi } from '../api/auth'
 import type { UserInfo } from '../api/types'
-import { useAuthStore } from '../stores/auth'
+import { logoutAndReset } from '../router/logout'
 
-const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const profile = ref<UserInfo | null>(null)
@@ -73,8 +72,7 @@ async function changePassword() {
   try {
     await authApi.changePassword(form.oldPassword, form.newPassword)
     ElMessage.success('密码已修改，请重新登录')
-    await auth.logout()
-    await router.push('/login')
+    await logoutAndReset(router)
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '修改失败')
   } finally {

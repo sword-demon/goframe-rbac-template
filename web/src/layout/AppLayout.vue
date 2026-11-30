@@ -7,7 +7,7 @@
           <el-icon><HomeFilled /></el-icon>
           <span>欢迎页</span>
         </el-menu-item>
-        <MenuTree :items="auth.menus" />
+        <MenuTree :items="menus" />
       </el-menu>
     </el-aside>
     <el-container>
@@ -37,13 +37,17 @@
 
 <script setup lang="ts">
 import { ArrowDown, HomeFilled } from '@element-plus/icons-vue'
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { filterVisibleMenus } from '../router/dynamic'
+import { logoutAndReset } from '../router/logout'
 import { useAuthStore } from '../stores/auth'
 import MenuTree from './MenuTree.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+const menus = computed(() => filterVisibleMenus(auth.menus))
 
 async function onCommand(command: string) {
   if (command === 'profile') {
@@ -51,8 +55,7 @@ async function onCommand(command: string) {
     return
   }
   if (command === 'logout') {
-    await auth.logout()
-    await router.push('/login')
+    await logoutAndReset(router)
   }
 }
 </script>

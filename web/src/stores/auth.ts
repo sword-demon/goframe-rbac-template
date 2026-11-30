@@ -10,14 +10,16 @@ export const useAuthStore = defineStore('auth', {
     permissions: [] as string[],
     menus: [] as MenuNode[],
     bootstrapped: false,
+    authenticated: false,
   }),
   getters: {
-    loggedIn: () => Boolean(getAccessToken()),
+    loggedIn: (state) => state.authenticated,
   },
   actions: {
     async login(username: string, password: string) {
       const data = await authApi.login(username, password, 'web')
       setAccessToken(data.accessToken)
+      this.authenticated = true
       this.user = data.user
       await this.loadContext()
       return data
@@ -39,6 +41,7 @@ export const useAuthStore = defineStore('auth', {
         try {
           const data = await authApi.refresh()
           setAccessToken(data.accessToken)
+          this.authenticated = true
         } catch {
           return false
         }
@@ -48,6 +51,7 @@ export const useAuthStore = defineStore('auth', {
         return true
       } catch {
         clearAccessToken()
+        this.authenticated = false
         return false
       }
     },
@@ -59,8 +63,11 @@ export const useAuthStore = defineStore('auth', {
     async logout() {
       try {
         await authApi.logout()
+      } catch {
+        // Local session state still has to be cleared when the API fails.
       } finally {
         clearAccessToken()
+        this.authenticated = false
         this.user = null
         this.roles = []
         this.permissions = []

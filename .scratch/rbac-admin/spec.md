@@ -157,7 +157,7 @@ Status: ready-for-agent
 - 访问令牌只存 Pinia 内存；刷新令牌由 HttpOnly Cookie 承载；不使用 localStorage。
 - Axios 在 401 时只发起一次刷新并排队并发请求；刷新失败则回到登录页。
 - 侧边栏由当前用户菜单路由生成；按钮使用 `v-permission` 指令隐藏。
-- v1 使用静态路由表 + 菜单权限守卫；`addRoute` 动态路由生成列入 Next，不作为当前验收项。
+- 登录后根据 `/menus/routes` 安装动态 `addRoute`；登录、布局、欢迎页、个人中心和错误页使用静态路由。
 - 页面包括登录、主布局、欢迎页、用户、角色、菜单、部门、审计、个人中心、403、404。
 - 首次登录必须改密；改密后重新登录。
 - v1 前端仅中文；API 使用稳定业务码，文案可后续国际化。
@@ -198,7 +198,7 @@ Status: ready-for-agent
 - 用户/角色/权限/部门 CRUD：唯一约束、软删除、关联阻止删除、编码不可变。
 - API 契约：错误码映射、分页空数组、请求 ID、统一响应包。
 - 迁移与种子：`up`/`down`、重复执行幂等。
-- 前端：树工具、权限指令、后续补充刷新队列测试。
+- 前端：树工具、权限指令、路由守卫、动态路由安装/清理、令牌刷新队列。
 
 ### Prior Art
 
@@ -226,6 +226,6 @@ Status: ready-for-agent
 ## Further Notes
 
 - 当前实现已完成核心后端纵切、前端管理页面、Compose 构建与基础单元测试；集成测试和 70% 覆盖率目标仍待补。
-- 前端当前为静态路由 + 菜单权限守卫，`addRoute` 动态路由已记录在 `docs/roadmap.md` 的 Next。
+- 前端已使用菜单数据安装动态路由，刷新时先恢复会话和菜单，再重新解析直接访问的 URL。
 - 当前仓库没有提交历史和远程仓库；本 spec 是本地 tracker 的第一份正式工件。
 - 设计背景与决策见 `GLOSSARY.md`、`docs/adr/`、`docs/data-model.md`、`docs/api-conventions.md`、`docs/deployment.md`、`docs/migrations.md` 和 `docs/testing.md`。
