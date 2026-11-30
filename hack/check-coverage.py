@@ -44,7 +44,11 @@ def main(argv: list[str]) -> int:
         if not prefix or not percent:
             print(f"invalid threshold {spec!r}", file=sys.stderr)
             return 2
-        thresholds.append((prefix, float(percent)))
+        try:
+            thresholds.append((prefix, float(percent)))
+        except ValueError:
+            print(f"invalid percent in threshold {spec!r}", file=sys.stderr)
+            return 2
     thresholds.sort(key=lambda item: len(item[0]), reverse=True)
 
     totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])

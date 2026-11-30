@@ -9,8 +9,8 @@
 - 认证回归覆盖锁定后正确密码拒绝、过期失败窗口重置、并发失败计数、跨 Origin 刷新拒绝、同源刷新允许及刷新 Cookie 安全属性。失败窗口从数据库审计记录计算，用户行锁保护计数更新与失败审计的事务提交。无 Origin 的非浏览器请求允许刷新；带 Origin 的请求须与 Host 和 HTTP/HTTPS 模式一致。代理必须保留原始 Host（包括端口）；TLS 终止部署配置 `SECURITY_COOKIE_SECURE=true`。
 - 前端：`vue-tsc --noEmit`、`npm run build`、`npm run test`（Vitest）。
 - 覆盖率门禁：`bash hack/test-coverage.sh` 合并单元与集成覆盖，要求 `internal/service` ≥70%、`internal/service/authz` ≥70%。CI 的 integration job 直接执行该命令。
-- Compose 冒烟：`bash hack/smoke-compose.sh` 构建并启动 MySQL、migrate、seed、API、nginx，验证健康检查、生产配置关闭 Swagger、经 nginx 管理员登录、重复执行 migrate/seed 后管理员与 `super_admin` 仍各一条，结束后清理栈。可用 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT`、`SMOKE_LOG_DIR` 覆盖端口与日志目录。
-- CI：GitHub Actions 执行后端、前端、集成测试与覆盖率门禁，以及 Compose 冒烟；冒烟失败时上传 `compose-smoke-logs`。
+- Compose 冒烟：`bash hack/smoke-compose.sh` 构建并启动 MySQL、migrate、seed、API、nginx，验证健康检查、Swagger 与 OpenAPI 均关闭、经 nginx 管理员登录、重复执行 migrate/seed 后管理员/`super_admin`/Casbin 策略不重复，并执行一次 `migrate down -all` 再 `up` 验证回滚。失败时控制台与 `SMOKE_LOG_DIR` 日志均经过密码与令牌脱敏。可用 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT` 覆盖端口。
+- CI：GitHub Actions 执行后端、前端、集成测试与覆盖率门禁，以及 Compose 冒烟；冒烟任务无论成败都上传 `compose-smoke-logs`。`python3 hack/check-ci-contract.py` 在 backend job 中守卫 CI 与冒烟脚本的密钥/日志契约。
 
 ## 覆盖要求
 

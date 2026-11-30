@@ -24,5 +24,5 @@
 
 ## 交付前冒烟
 
-- 本地执行 `ADMIN_INITIAL_PASSWORD=<密码> bash hack/smoke-compose.sh`，脚本会构建镜像、启动完整栈、验证健康检查与登录、重复执行 migrate/seed 检查幂等，并在结束后 `down -v`。
+- 本地执行 `ADMIN_INITIAL_PASSWORD=<密码> bash hack/smoke-compose.sh`，脚本会构建镜像、启动完整栈、验证健康检查与登录、重复执行 migrate/seed 检查幂等、执行 `migrate down -all` 后重新 `up`，并在结束后 `down -v`。不传密码时脚本会随机生成一次性密码。
 - 默认端口为 nginx `18080`、API `18000`；可通过 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT` 覆盖，`SMOKE_LOG_DIR` 指定失败日志目录。

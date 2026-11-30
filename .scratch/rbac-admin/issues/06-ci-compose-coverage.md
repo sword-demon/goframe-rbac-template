@@ -20,3 +20,14 @@
 - CI 增加 `compose-smoke` job；integration job 改为执行覆盖率门禁；前端 job 已包含 typecheck、build 与 test。冒烟失败时上传日志 artifact。
 - `docker-compose.yml` 的 nginx 与 API 端口支持 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT` 覆盖，默认值保持 8080/8000。
 - 验证：`hack/test-coverage.sh` 输出 `internal/service/ 73.3%`、`internal/service/authz/ 91.1%`；`hack/smoke-compose.sh` 本地完整通过。
+
+## Review follow-up
+
+- CI 的冒烟密码改为 `${{ secrets.SMOKE_ADMIN_PASSWORD }}`，仓库内不再出现字面量；未配置时冒烟脚本自行生成一次性密码。
+- 冒烟脚本与控制台日志统一脱敏 DSN 密码与 `accessToken`；登录失败只报“响应体已隐藏”，不再打印响应。
+- 冒烟补充 `/api.json` 关闭断言、Casbin 策略计数、`migrate down -all` 后重新 `up` 的回滚验证；nginx 增加 Compose healthcheck。
+- 冒烟任务改为 `if: always()` 上传脱敏日志，`up -d` 失败时明确提示 migrate/seed 可能失败。
+- 新增 `hack/check-ci-contract.py` 并在 CI 执行，防止明文密码、日志泄露与缺失 down 验证回归。
+- `check-coverage.sh` 的 service/authz 阈值改为独立参数；`check-coverage.py` 对非法阈值返回用法错误。
+- `crud_lifecycle_test.go` 改用 `nonExistentID` 常量与 API 获取 `super_admin` id，不再直连数据库。
+- 前端抽出 `router/paths.ts` 共享保留路径；`auth.logout` 失败时记录告警而非静默吞错。

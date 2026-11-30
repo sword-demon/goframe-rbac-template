@@ -5,6 +5,7 @@ import {
   componentForMenu,
   normalizeRoutePath,
 } from './catalog'
+import { reservedPaths } from './paths'
 
 interface InstalledRoutes {
   signature: string
@@ -12,15 +13,6 @@ interface InstalledRoutes {
 }
 
 const installedByRouter = new WeakMap<Router, InstalledRoutes>()
-
-const reservedPaths = new Set([
-  '/',
-  '/login',
-  '/profile',
-  '/welcome',
-  '/403',
-  '/404',
-])
 
 export function buildDynamicRoutes(menus: MenuNode[]): RouteRecordRaw[] {
   const routes: RouteRecordRaw[] = []

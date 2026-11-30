@@ -65,7 +65,14 @@ export const useAuthStore = defineStore('auth', {
       )
     },
     async logout() {
-      await authApi.logout().catch(() => undefined)
+      try {
+        await authApi.logout()
+      } catch (error) {
+        console.warn(
+          '[auth] logout request failed; clearing local session',
+          error
+        )
+      }
       this.resetSession()
       this.bootstrapped = false
     },

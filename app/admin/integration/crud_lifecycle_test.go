@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+const nonExistentID int64 = 9223372036854775807
+
 func TestRoleLifecycleAndGuards(t *testing.T) {
 	admin := adminSession(t)
 	code := uniqueCode("lifecycle_role")
@@ -39,7 +41,7 @@ func TestRoleLifecycleAndGuards(t *testing.T) {
 	expect(t, res, http.StatusUnprocessableEntity, "REQUEST_VALIDATION_FAILED")
 
 	res = admin.do(t, "PUT", fmt.Sprintf("/api/v1/roles/%d/data-scope", roleID), map[string]any{
-		"dataScopeType": "CUSTOM_DEPTS", "deptIds": []int64{9223372036854775807},
+		"dataScopeType": "CUSTOM_DEPTS", "deptIds": []int64{nonExistentID},
 	})
 	expect(t, res, http.StatusUnprocessableEntity, "REQUEST_VALIDATION_FAILED")
 
@@ -65,7 +67,7 @@ func TestRoleLifecycleAndGuards(t *testing.T) {
 	res = admin.do(t, "DELETE", fmt.Sprintf("/api/v1/roles/%d", roleID), nil)
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
 
-	superAdminID := dbValue(t, "SELECT id FROM sys_role WHERE code = ? AND deleted_at = 0", "super_admin").Int64()
+	superAdminID := superAdminRoleID(t, admin)
 	res = admin.do(t, "DELETE", fmt.Sprintf("/api/v1/roles/%d", superAdminID), nil)
 	expect(t, res, http.StatusConflict, "RESOURCE_CONFLICT")
 	res = admin.do(t, "PUT", fmt.Sprintf("/api/v1/roles/%d/permissions", superAdminID), map[string]any{
@@ -107,7 +109,7 @@ func TestPermissionLifecycleAndGuards(t *testing.T) {
 	expect(t, res, http.StatusUnprocessableEntity, "REQUEST_VALIDATION_FAILED")
 	res = admin.do(t, "PUT", fmt.Sprintf("/api/v1/permissions/%d", childID), map[string]any{
 		"type": "button", "code": code + "_child", "name": "child",
-		"parentId": 9223372036854775807,
+		"parentId": nonExistentID,
 	})
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
 
@@ -132,7 +134,7 @@ func TestPermissionLifecycleAndGuards(t *testing.T) {
 	})
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
 	res = admin.do(t, "POST", "/api/v1/permissions", map[string]any{
-		"type": "button", "code": code + "_child", "name": "child", "parentId": 9223372036854775807,
+		"type": "button", "code": code + "_child", "name": "child", "parentId": nonExistentID,
 	})
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
 }
@@ -159,7 +161,7 @@ func TestDepartmentLifecycleAndGuards(t *testing.T) {
 	})
 	expect(t, res, http.StatusConflict, "RESOURCE_CONFLICT")
 	res = admin.do(t, "PUT", fmt.Sprintf("/api/v1/departments/%d/move", rootID), map[string]any{
-		"parentId": 9223372036854775807,
+		"parentId": nonExistentID,
 	})
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
 
@@ -174,7 +176,7 @@ func TestDepartmentLifecycleAndGuards(t *testing.T) {
 	res = admin.do(t, "DELETE", fmt.Sprintf("/api/v1/departments/%d", childID), nil)
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
 	res = admin.do(t, "POST", "/api/v1/departments", map[string]any{
-		"name": "orphan", "code": uniqueCode("lifecycle_orphan"), "parentId": 9223372036854775807,
+		"name": "orphan", "code": uniqueCode("lifecycle_orphan"), "parentId": nonExistentID,
 	})
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
 }
@@ -212,7 +214,7 @@ func TestUserLifecycleGuards(t *testing.T) {
 	})
 	expect(t, res, http.StatusUnprocessableEntity, "REQUEST_VALIDATION_FAILED")
 	res = admin.do(t, "PUT", fmt.Sprintf("/api/v1/users/%d/depts", userID), map[string]any{
-		"deptIds": []int64{9223372036854775807},
+		"deptIds": []int64{nonExistentID},
 	})
 	expect(t, res, http.StatusUnprocessableEntity, "REQUEST_VALIDATION_FAILED")
 
@@ -224,4 +226,22 @@ func TestUserLifecycleGuards(t *testing.T) {
 	expect(t, res, http.StatusOK, "OK")
 	res = admin.do(t, "GET", fmt.Sprintf("/api/v1/users/%d", userID), nil)
 	expect(t, res, http.StatusNotFound, "RESOURCE_NOT_FOUND")
+}
+
+func superAdminRoleID(t *testing.T, admin *session) int64 {
+	t.Helper()
+	res := admin.do(t, "GET", "/api/v1/roles?keyword=super_admin&pageSize=100", nil)
+	expect(t, res, http.StatusOK, "OK")
+	for _, role := range decodeData[struct {
+		List []struct {
+			Id   int64  `json:"id"`
+			Code string `json:"code"`
+		} `json:"list"`
+	}](t, res).List {
+		if role.Code == "super_admin" {
+			return role.Id
+		}
+	}
+	t.Fatal("super_admin role not found via API")
+	return 0
 }

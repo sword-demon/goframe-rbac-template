@@ -4,15 +4,7 @@ import {
   componentForMenu,
   normalizeRoutePath,
 } from './catalog'
-
-const reservedPaths = new Set([
-  '/',
-  '/login',
-  '/profile',
-  '/welcome',
-  '/403',
-  '/404',
-])
+import { reservedPaths } from './paths'
 
 function canInstall(node: MenuNode): boolean {
   const path = normalizeRoutePath(node.path)
