@@ -40,3 +40,6 @@ dist/
 coverage/
 *.log
 npm-debug.log*
+
+# Agent tooling state (retro ledger, etc.)
+.context/
