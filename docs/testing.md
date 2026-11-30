@@ -2,6 +2,7 @@
 
 ## 命令
 
+- 沙箱前提：在 agent 沙箱内执行 `go build`/`go vet`/`go test` 与依赖 Docker 的 `hack/test-*.sh` 会因无法访问 `~/go/pkg/mod`、`~/Library/Caches/go-build` 和 Docker daemon 而失败；这些命令需在沙箱外运行（`dangerouslyDisableSandbox` 或等价方式）。
 - 后端：`gofmt -l app`、`go vet ./...`、`go test ./...`。
 - 集成测试：在 `app/admin` 执行 `make test-integration`。默认用 Docker 启动隔离的 MySQL 8（随机端口、临时容器）；每次运行创建独立 schema、执行迁移与两次幂等 seed，结束后删除 schema。也可设置 `TEST_DATABASE_DSN` 复用已有 MySQL 8。
   复用示例：`TEST_DATABASE_DSN="mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC" make test-integration`。

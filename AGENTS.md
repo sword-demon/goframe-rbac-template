@@ -31,6 +31,8 @@ Run commands from the app directory, e.g. `cd app/admin`:
 
 CI runs `gofmt -l app`, `go vet ./...`, `go test ./...`, and frontend `npm run build`. Use `testing`/`gtest` beside packages; target 70% coverage for services/authz; integration tests use MySQL 8. Cover authz, data scope, masking, and token rotation.
 
+Run `go build`/`go vet`/`go test` and the Docker-based `hack/test-*.sh` scripts outside the agent sandbox — it blocks `~/go/pkg/mod`, the Go build cache, and the Docker daemon. See `docs/testing.md`.
+
 ## Commit & Pull Request Guidelines
 
 No commit history yet. Use Conventional Commits with an app scope, e.g. `feat(admin): add user module`. PRs list affected apps, migrations, commands run, linked issues, and Swagger/`curl` evidence.
@@ -53,7 +55,7 @@ Local Markdown in `.scratch/`; see `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`; see `docs/agents/triage-labels.md`.
+Category `bug`/`enhancement`; state `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. Every triaged issue carries one of each; see `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
