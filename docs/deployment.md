@@ -2,10 +2,17 @@
 
 ## Compose 基线
 
-- 服务：`mysql:8.0`、一次性 `migrate`、一次性 `seed`、`api`、`nginx`。
+- 服务：`mysql:8.0`（默认）、一次性 `migrate`、一次性 `seed`、`api`、`nginx`；PostgreSQL 17 通过 `docker-compose.postgres.yml` overlay 提供。
 - nginx 托管 SPA 并反向代理 `/api`；MySQL 使用持久卷；API、nginx、MySQL 配置健康检查。
 - 配置通过环境变量覆盖 `config.yaml` 默认值；密钥只走环境变量，不写入镜像或仓库。
 - 关键环境变量：`DATABASE_DSN`、`ADMIN_INITIAL_PASSWORD`、`SECURITY_COOKIE_SECURE`、`ENABLE_SWAGGER`。
+
+## PostgreSQL（v1.2）
+
+- PostgreSQL 17 与 MySQL 8 同级，默认仍为 MySQL。PG 使用 overlay：`docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d`，服务顺序仍为 `migrate -> seed -> api`。
+- `migrate` 使用 `/migrations/postgres` 与 `postgres://...?sslmode=disable`；`seed`/`api` 使用 `DATABASE_DSN=pgsql:...`。本地与 Compose 用 `sslmode=disable`，生产按托管 PG 要求设置 `require` 或 `verify-full`。
+- PG 数据在 `pg-data` 卷；备份与恢复使用 `pg_dump`/`pg_restore`，并定期验证恢复流程。
+- 冒烟：`SMOKE_DB=postgres bash hack/smoke-compose.sh`。
 
 ## Dokploy（可选）
 
@@ -15,7 +22,7 @@
 - 生产环境设置 `ENABLE_SWAGGER=false`、`SECURITY_COOKIE_SECURE=true`。
 - 迁移保留一次性 `migrate` 服务；Dokploy 支持 pre-deploy hook 时挂在那里，否则在切换流量前通过终端执行；禁止每个 API 副本启动时自动迁移。
 - 迁移后执行一次性 `seed` 服务；顺序为 `migrate -> seed -> api`。
-- MySQL 备份通过 Dokploy 卷备份或外部 cron 完成，并定期验证恢复流程。
+- MySQL 备份通过 Dokploy 卷备份或外部 cron 完成，并定期验证恢复流程；PostgreSQL 用 `pg_dump` 写入同一备份通道。
 
 ## 基础数据种子
 

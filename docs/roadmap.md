@@ -24,7 +24,7 @@
 
 ## Next
 
-- PostgreSQL 适配（v1.2，见 ADR-0014）
+- PostgreSQL 适配（v1.2，规格已定：ADR-0015 至 ADR-0020，`.scratch/rbac-v1.2/spec.md`）
 
 ## Later
 
