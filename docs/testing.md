@@ -8,7 +8,9 @@
 - 集成包使用 `integration` 构建标签；普通 `go test ./...` 只运行单元测试。直接执行 `go test -tags integration ./app/admin/integration -count=1 -v` 必须提供 `TEST_DATABASE_DSN`，缺少配置会失败。初始化还验证 seed 失败后整批数据回滚。
 - 认证回归覆盖锁定后正确密码拒绝、过期失败窗口重置、并发失败计数、跨 Origin 刷新拒绝、同源刷新允许及刷新 Cookie 安全属性。失败窗口从数据库审计记录计算，用户行锁保护计数更新与失败审计的事务提交。无 Origin 的非浏览器请求允许刷新；带 Origin 的请求须与 Host 和 HTTP/HTTPS 模式一致。代理必须保留原始 Host（包括端口）；TLS 终止部署配置 `SECURITY_COOKIE_SECURE=true`。
 - 前端：`vue-tsc --noEmit`、`npm run build`、`npm run test`（Vitest）。
-- CI：GitHub Actions 执行后端、前端与认证集成测试；迁移 `up/down` 与 Compose 冒烟由 issue 06 补齐。
+- 覆盖率门禁：`bash hack/test-coverage.sh` 合并单元与集成覆盖，要求 `internal/service` ≥70%、`internal/service/authz` ≥70%。CI 的 integration job 直接执行该命令。
+- Compose 冒烟：`bash hack/smoke-compose.sh` 构建并启动 MySQL、migrate、seed、API、nginx，验证健康检查、生产配置关闭 Swagger、经 nginx 管理员登录、重复执行 migrate/seed 后管理员与 `super_admin` 仍各一条，结束后清理栈。可用 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT`、`SMOKE_LOG_DIR` 覆盖端口与日志目录。
+- CI：GitHub Actions 执行后端、前端、集成测试与覆盖率门禁，以及 Compose 冒烟；冒烟失败时上传 `compose-smoke-logs`。
 
 ## 覆盖要求
 
@@ -33,4 +35,4 @@
 - 已实现授权集成测试：角色权限授予/撤销即时生效、超级管理员通配符、普通用户默认拒绝、非超级管理员 10 条越权路径 403、拒绝审计。
 - 已实现数据权限集成测试：五种范围、多角色/多部门并集、部门移动、审计快照、越权空结果。
 - 已实现敏感字段与 API 契约集成测试：五类字段默认脱敏、`sensitive:view` 明文查看与审计、软删除后唯一值复用且历史保留、`400/401/403/404/409/422/429/500` 映射、响应 `X-Request-Id`、分页空数组。
-- 待补：权限删除后立即拒绝、CI Compose 冒烟。
+- 待补：权限删除后立即拒绝。

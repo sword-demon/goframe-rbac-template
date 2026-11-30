@@ -55,7 +55,28 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Auth integration tests
+      - name: Integration tests and coverage gate
         env:
           TEST_DATABASE_DSN: "mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC"
-        run: go test -tags integration ./app/admin/integration -count=1 -v
+        run: bash hack/test-coverage.sh
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Compose smoke
+        env:
+          ADMIN_INITIAL_PASSWORD: "smoke-admin-${{ github.run_id }}"
+          SMOKE_HTTP_PORT: "18080"
+          SMOKE_LOG_DIR: ${{ runner.temp }}/compose-smoke-logs
+        run: bash hack/smoke-compose.sh
+      - name: Upload compose logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-smoke-logs
+          path: ${{ runner.temp }}/compose-smoke-logs
+          if-no-files-found: ignore

@@ -21,3 +21,8 @@
 
 - 应用代码不依赖 Dokploy；只增加部署文档和必要的 Compose 覆盖文件。
 - 裸 Compose 保持为本地开发与私有化部署的参考路径；TLS 可由 nginx 或客户上游入口终止。
+
+## 交付前冒烟
+
+- 本地执行 `ADMIN_INITIAL_PASSWORD=<密码> bash hack/smoke-compose.sh`，脚本会构建镜像、启动完整栈、验证健康检查与登录、重复执行 migrate/seed 检查幂等，并在结束后 `down -v`。
+- 默认端口为 nginx `18080`、API `18000`；可通过 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT` 覆盖，`SMOKE_LOG_DIR` 指定失败日志目录。
