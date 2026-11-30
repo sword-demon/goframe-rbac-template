@@ -146,8 +146,20 @@ func (s *Service) Cleanup(ctx context.Context, days int) error {
 		days = 180
 	}
 	cutoff := gtime.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
-	_, err := dao.SysAuditLog.Ctx(ctx).WhereLT(dao.SysAuditLog.Columns().CreatedAt, cutoff).Delete()
-	return err
+	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		expired := tx.Model(dao.SysAuditLog.Table()).
+			Fields(dao.SysAuditLog.Columns().Id).
+			WhereLT(dao.SysAuditLog.Columns().CreatedAt, cutoff)
+		if _, err := tx.Model(dao.SysAuditLogDept.Table()).
+			WhereIn(dao.SysAuditLogDept.Columns().AuditLogId, expired).
+			Delete(); err != nil {
+			return err
+		}
+		_, err := tx.Model(dao.SysAuditLog.Table()).
+			WhereLT(dao.SysAuditLog.Columns().CreatedAt, cutoff).
+			Delete()
+		return err
+	})
 }
 
 func truncate(value string, max int) string {
