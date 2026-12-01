@@ -28,6 +28,7 @@ COMPOSE = ROOT / "docker-compose.yml"
 COMPOSE_POSTGRES = ROOT / "docker-compose.postgres.yml"
 DOCKERIGNORE = ROOT / ".dockerignore"
 DOCKERFILE = ROOT / "app/admin/Dockerfile"
+JOB_DOCKERFILE = ROOT / "app/job/Dockerfile"
 DEFAULT_CONFIG = "manifest/config/config.default.yaml"
 
 DIALECTS = ("mysql", "postgres")
@@ -82,6 +83,30 @@ def job_block(workflow: str, job: str) -> str:
     return "\n".join(block)
 
 
+def compose_service(text: str, service: str) -> str:
+    """Return the text of one Compose service, up to the next top-level key.
+
+    Assertions are scoped to the service block so a health check or dependency
+    declared by the api service cannot satisfy a check aimed at the scheduler.
+    """
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if re.fullmatch(rf"  {re.escape(service)}:\s*", line):
+            start = index
+            break
+    if start is None:
+        return ""
+    block = [lines[start]]
+    for line in lines[start + 1 :]:
+        if line and not line[0].isspace():
+            break
+        if re.fullmatch(r"  [A-Za-z0-9_.-]+:\s*", line):
+            break
+        block.append(line)
+    return "\n".join(block)
+
+
 def matrix_values(block: str) -> list[str]:
     """Collect the `db:`/`dialect:` matrix values of a job block."""
     values: list[str] = []
@@ -116,6 +141,7 @@ def main() -> int:
     coverage = strip_comments(read(COVERAGE))
     coverage_gate = strip_comments(read(COVERAGE_GATE))
     compose = strip_comments(read(COMPOSE))
+    compose_postgres = strip_comments(read(COMPOSE_POSTGRES))
 
     # --- secrets -----------------------------------------------------------
     for match in re.finditer(r"ADMIN_INITIAL_PASSWORD:\s*\"?([^\"\n]*)", workflow):
@@ -187,6 +213,16 @@ def main() -> int:
         fail("hack/test-coverage.sh must run the integration suite (hack/test-integration.sh)")
     if "hack/check-coverage.sh" not in coverage:
         fail("hack/test-coverage.sh must finish with hack/check-coverage.sh")
+    # Both apps' service layers are measured: the scheduler is a delivery target
+    # of its own, so its kernel cannot sit outside the ratchet while the admin
+    # packages are gated.
+    for needle, description in (
+        ("./app/job/...", "run the scheduler unit tests"),
+        ("./app/job/integration", "run the scheduler integration suite"),
+        ("./app/job/internal/service/...", "instrument the scheduler service packages"),
+    ):
+        if needle not in coverage:
+            fail(f"hack/test-coverage.sh must {description} ({needle})")
     for prefix in ("internal/service/", "internal/service/authz/"):
         if prefix not in coverage_gate:
             fail(f"hack/check-coverage.sh must gate {prefix} at 70 %")
@@ -217,6 +253,29 @@ def main() -> int:
     )
     if not log_path:
         fail("ci.yml compose-smoke upload path must match the per-dialect log directory")
+
+    # --- scheduler service: Compose ------------------------------------------
+    # One stack has to bring the scheduler up next to the api, and it has to
+    # gate on readiness: a scheduler that is merely alive but cannot reach the
+    # database would make the stack look healthy while nothing fires.
+    job_service = compose_service(compose, "job")
+    if not job_service:
+        fail("docker-compose.yml must define a `job` scheduler service")
+    else:
+        for needle, description in (
+            ("app/job/Dockerfile", "build its image from app/job/Dockerfile"),
+            ("/readyz", "health-check through the readiness endpoint"),
+            ("service_completed_successfully", "start only after the seed has completed"),
+            ("8100", "publish the scheduler probe port"),
+        ):
+            if needle not in job_service:
+                fail(f"docker-compose.yml job service must {description}")
+
+    job_overlay = compose_service(compose_postgres, "job")
+    if not job_overlay:
+        fail("docker-compose.postgres.yml must override the `job` service so the scheduler runs on PostgreSQL")
+    elif "DATABASE_DSN" not in job_overlay or "pgsql:" not in job_overlay:
+        fail("docker-compose.postgres.yml job service must inject a pgsql: DATABASE_DSN")
 
     # --- smoke script: shared -------------------------------------------------
     # The login response carries the access token, so it must never reach a
@@ -295,6 +354,20 @@ def main() -> int:
     if "down -all" not in smoke:
         fail("smoke must run `migrate down -all` for both dialects")
 
+    # --- smoke script: scheduler ---------------------------------------------
+    # Logging in and reading the database proves the admin side; only a run
+    # record proves the scheduler process actually claimed and executed work.
+    if "SMOKE_JOB_PORT" not in smoke:
+        fail("smoke must publish the scheduler's probe port (SMOKE_JOB_PORT)")
+    if "job_ready" not in smoke:
+        fail("smoke must wait for the scheduler's /readyz before asserting execution")
+    if "/api/v1/jobs" not in smoke:
+        fail("smoke must list the registered jobs through the admin API")
+    if '/run"' not in smoke:
+        fail("smoke must trigger a scheduler run through the admin API")
+    if "jobs/runs/" not in smoke:
+        fail("smoke must poll the execution record until it reaches a terminal state")
+
     # --- smoke script: redaction ---------------------------------------------
     redaction = re.search(r"^redact\(\)\s*\{\n(.*?)^\}", smoke, re.MULTILINE | re.DOTALL)
     if not redaction:
@@ -341,9 +414,33 @@ def main() -> int:
     if not (ROOT / "app/admin" / DEFAULT_CONFIG).exists():
         fail(f"app/admin/{DEFAULT_CONFIG} is missing; images would ship without a config")
 
+    # --- scheduler image ------------------------------------------------------
+    # The scheduler is a separate process with its own manifest and probe port,
+    # so it gets its own image built the same way as the admin one.
+    job_dockerfile = strip_comments(read(JOB_DOCKERFILE))
+    if "./app/job" not in job_dockerfile:
+        fail("app/job/Dockerfile must build the scheduler from ./app/job")
+    if "app/job/manifest" not in job_dockerfile:
+        fail("app/job/Dockerfile must copy app/job/manifest so the image carries a config")
+    if DEFAULT_CONFIG not in job_dockerfile:
+        fail(f"app/job/Dockerfile must fall back to {DEFAULT_CONFIG} when the build context carries no config.yaml")
+    if "8100" not in job_dockerfile:
+        fail("app/job/Dockerfile must expose the scheduler probe port (8100)")
+    if not (ROOT / "app/job" / DEFAULT_CONFIG).exists():
+        fail(f"app/job/{DEFAULT_CONFIG} is missing; the scheduler image would ship without a config")
+
+    # Both binaries import utility/ (dialect detection, cron parsing), and utility
+    # lives outside app/, so a Dockerfile that copies only app/ cannot compile.
+    for label, text in (("app/admin/Dockerfile", dockerfile), ("app/job/Dockerfile", job_dockerfile)):
+        if "COPY utility" not in text:
+            fail(f"{label} must copy utility/ into the build context, the app imports it")
+
     # --- coverage ratchet -----------------------------------------------------
     # Every service package needs a floor, otherwise a new package can be added
-    # with no tests and still sit inside the aggregate 70% by dilution.
+    # with no tests and still sit inside the aggregate 70% by dilution. Floors
+    # are app-qualified because the matcher works on source prefixes: an
+    # unqualified `internal/service/config/` would merge the admin and scheduler
+    # packages of that name into a single number.
     baseline_path = ROOT / "hack/coverage-baseline.txt"
     baseline = read(baseline_path)
     if baseline:
@@ -351,15 +448,28 @@ def main() -> int:
             fail("hack/check-coverage.sh must enforce the aggregate internal/service/ gate")
         if "coverage-baseline.txt" not in coverage_gate:
             fail("hack/check-coverage.sh must load hack/coverage-baseline.txt")
-        for package_dir in sorted((ROOT / "app/admin/internal/service").iterdir()):
-            if not package_dir.is_dir():
+        for line in baseline.splitlines():
+            if not line.strip() or line.startswith("#"):
                 continue
-            sources = list(package_dir.glob("*.go"))
-            if not any(not path.name.endswith("_test.go") for path in sources):
+            prefix = line.split("=", 1)[0]
+            if prefix.startswith("internal/service/"):
+                fail(
+                    "hack/coverage-baseline.txt floors must be app-qualified so two apps' "
+                    f"packages cannot merge, found {prefix}=…"
+                )
+        for app in ("app/admin", "app/job"):
+            service_root = ROOT / app / "internal/service"
+            if not service_root.is_dir():
                 continue
-            prefix = f"internal/service/{package_dir.name}/="
-            if prefix not in baseline:
-                fail(f"hack/coverage-baseline.txt must set a floor for {package_dir.name} ({prefix}…)")
+            for package_dir in sorted(service_root.iterdir()):
+                if not package_dir.is_dir():
+                    continue
+                sources = list(package_dir.glob("*.go"))
+                if not any(not path.name.endswith("_test.go") for path in sources):
+                    continue
+                prefix = f"{app}/internal/service/{package_dir.name}/="
+                if prefix not in baseline:
+                    fail(f"hack/coverage-baseline.txt must set a floor for {app} package {package_dir.name} ({prefix}…)")
 
     if failures:
         for message in failures:

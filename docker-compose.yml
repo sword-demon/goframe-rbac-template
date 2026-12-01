@@ -61,6 +61,28 @@ services:
       timeout: 5s
       retries: 12
 
+  job:
+    image: goframe-rbac-job:local
+    build:
+      context: .
+      dockerfile: app/job/Dockerfile
+    environment:
+      DATABASE_DSN: "mysql:root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true"
+    ports:
+      - "${SMOKE_JOB_PORT:-18100}:8100"
+    # API and scheduler start in parallel once the seed has completed: neither
+    # depends on the other at runtime, only on a migrated and seeded database.
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      # /readyz, not /healthz: readiness also proves the database answers and the
+      # claim loop is running, which is what "the scheduler works" means here.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8100/readyz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   nginx:
     build:
       context: ./web

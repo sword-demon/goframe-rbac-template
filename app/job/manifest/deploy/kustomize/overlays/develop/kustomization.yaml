@@ -5,10 +5,7 @@ resources:
 - ../../base
 - configmap.yaml
 
-patchesStrategicMerge:
-- deployment.yaml
+patches:
+- path: deployment-server.yaml
 
 namespace: default
-
-
-

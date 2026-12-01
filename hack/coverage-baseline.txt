@@ -1,10 +1,15 @@
-# Per-package coverage floors for internal/service, enforced by
+# Per-package coverage floors for the service layers, enforced by
 # hack/check-coverage.sh on top of the documented 70% aggregate gate.
 #
 # Why: a single aggregate percentage hides a package collapsing while another
 # grows. The floors below are the merged unit+integration numbers measured on
 # 2026-12-01 (MySQL 8 and PostgreSQL 17 agree), each rounded down by one point
 # to leave room for refactoring noise.
+#
+# Prefixes are app-qualified on purpose. The matcher counts every block whose
+# source path contains the prefix, so an unqualified `internal/service/config/`
+# would merge the admin and scheduler packages of the same name into one floor
+# and hide a collapse in either.
 #
 # Rules:
 #   - a package that improves should have its floor raised to the new number
@@ -14,25 +19,28 @@
 #     until you do).
 #
 # Format: <source prefix>=<minimum percent>
-internal/service/audit/=74
-internal/service/auth/=78
-internal/service/authz/=90
-internal/service/config/=66
-internal/service/container/=95
-internal/service/dberr/=99
-internal/service/dept/=79
-internal/service/dict/=62
-internal/service/job/=89
-internal/service/mask/=95
-internal/service/permission/=69
-internal/service/policy/=57
-internal/service/post/=40
-internal/service/rank/=49
-internal/service/refcache/=99
-internal/service/refdata/=99
-internal/service/region/=86
-internal/service/reqctx/=71
-internal/service/role/=76
-internal/service/scope/=82
-internal/service/token/=67
-internal/service/user/=71
+app/admin/internal/service/audit/=74
+app/admin/internal/service/auth/=78
+app/admin/internal/service/authz/=90
+app/admin/internal/service/config/=66
+app/admin/internal/service/container/=95
+app/admin/internal/service/dberr/=99
+app/admin/internal/service/dept/=79
+app/admin/internal/service/dict/=62
+app/admin/internal/service/job/=89
+app/admin/internal/service/mask/=95
+app/admin/internal/service/permission/=69
+app/admin/internal/service/policy/=57
+app/admin/internal/service/post/=40
+app/admin/internal/service/rank/=49
+app/admin/internal/service/refcache/=99
+app/admin/internal/service/refdata/=99
+app/admin/internal/service/region/=86
+app/admin/internal/service/reqctx/=71
+app/admin/internal/service/role/=76
+app/admin/internal/service/scope/=82
+app/admin/internal/service/token/=67
+app/admin/internal/service/user/=71
+app/job/internal/service/config/=6
+app/job/internal/service/job/=67
+app/job/internal/service/schedule/=88

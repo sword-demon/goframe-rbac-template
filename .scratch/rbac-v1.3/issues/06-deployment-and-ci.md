@@ -4,15 +4,15 @@
 
 **Blocked by:** 02, 05.
 
-**Status:** ready-for-agent
+**Status:** resolved
 **Category:** enhancement
 
-- [ ] 镜像产物包含调度进程的可执行文件，容器内可独立启动并通过健康检查。
-- [ ] base Compose 与 PostgreSQL overlay 都新增调度服务，健康检查用就绪端点，启动顺序为迁移 → 种子 → API 与调度并行。
-- [ ] kustomize base 增加调度进程的 Deployment，开发 overlay 仍可渲染。
-- [ ] `SMOKE_DB=mysql` 与 `SMOKE_DB=postgres` 冒烟通过，且冒烟能观察到调度进程健康并至少产生一条执行记录。
-- [ ] CI 的 integration matrix 在两库上都执行调度侧集成测试；覆盖率底线包含调度内核包，缺登记时契约检查失败。
-- [ ] 前端构建不受影响（`npm run build`、`npm run test` 通过）。
+- [x] 镜像产物包含调度进程的可执行文件，容器内可独立启动并通过健康检查。
+- [x] base Compose 与 PostgreSQL overlay 都新增调度服务，健康检查用就绪端点，启动顺序为迁移 → 种子 → API 与调度并行。
+- [x] kustomize base 增加调度进程的 Deployment，开发 overlay 仍可渲染。
+- [x] `SMOKE_DB=mysql` 与 `SMOKE_DB=postgres` 冒烟通过，且冒烟能观察到调度进程健康并至少产生一条执行记录。
+- [x] CI 的 integration matrix 在两库上都执行调度侧集成测试；覆盖率底线包含调度内核包，缺登记时契约检查失败。
+- [x] 前端构建不受影响（`npm run build`、`npm run test` 通过）。
 
 ## Comments
 
@@ -69,3 +69,45 @@ One stack brings up the database, migrations, seed, the admin API and the schedu
 - Shipping the scheduler as its own image repository, or slimming either image beyond what the admin image already does.
 - Failure alerting, retries and backoff; task dependencies and sharding; any new kind of task.
 - Changing how the scheduler behaves when the database is unreachable.
+
+## Answer
+
+调度进程现在是可部署目标：镜像、Compose、kustomize、覆盖率门禁与冒烟都覆盖到它。
+
+### 实现
+
+- 新增 `app/job/Dockerfile`：与 admin 同构的多阶段镜像，编译 `./app/job`，携带 `app/job/manifest`，构建上下文没有 `config.yaml` 时回退到 `config.default.yaml`，暴露 8100。
+- `app/admin/Dockerfile` 补上 `COPY utility ./utility`。两个进程都导入同模块的 `utility/`（方言识别、cron 解析），此前镜像在干净 checkout 上无法编译。
+- `docker-compose.yml` 新增 `job` 服务：依赖 seed 完成，健康检查走 `/readyz`，映射 `SMOKE_JOB_PORT`（默认 18100）。PostgreSQL overlay 覆盖它的 `DATABASE_DSN`，因此 base 与 PostgreSQL overlay 共用同一份服务定义。
+- kustomize base 换成真实 Deployment（容器端口 8100、`/readyz` 就绪探针、`/healthz` 存活探针）与 Service；develop overlay 挂载配置 ConfigMap，base 与 overlay 都可渲染。
+- `hack/test-coverage.sh` 同时测量两个 app 的服务层（各自单测 + 集成），四个 profile 合并后交给门禁。
+- `hack/coverage-baseline.txt` 的底线前缀改为 app 限定，新增 `app/job/internal/service/{config,job,schedule}` 三条底线。不加限定的 `internal/service/config/` 会把 admin 与调度进程的同名包合并成一条底线。
+- `hack/check-ci-contract.py` 新增断言：调度镜像从 `app/job` 构建、Compose 与 overlay 的 job 服务、覆盖率脚本包含调度单测/集成、底线必须 app 限定且两个 app 的每个服务包都有底线。
+- `hack/smoke-compose.sh`：等调度 `/readyz`，经管理 API 立即执行一次并轮询执行记录到 `success`。顺带补上种子管理员强制改密的步骤——否则受保护接口一律 403，冒烟走不到调度断言。
+
+### 验证
+
+| 命令 | 观察结果 |
+| --- | --- |
+| `gofmt -l app` | 无输出 |
+| `go build ./...` / `go vet ./...` / `go test ./...` | 通过 |
+| `python3 hack/check-ci-contract.py` | `ci contract ok` |
+| `python3 hack/check-migration-parity.py` | `migration parity ok` |
+| `kubectl kustomize app/job/manifest/deploy/kustomize/base` | 渲染出 Deployment + Service（8100、`/readyz`、`/healthz`） |
+| `kubectl kustomize app/job/manifest/deploy/kustomize/overlays/develop` | 渲染出 ConfigMap + Deployment + Service |
+| `SMOKE_DB=mysql bash hack/smoke-compose.sh` | `smoke ok [mysql]: … scheduler ready, one execution succeeded, …` |
+| `SMOKE_DB=postgres bash hack/smoke-compose.sh` | `smoke ok [postgres]: … scheduler ready, one execution succeeded, …` |
+| `bash hack/test-coverage.sh`（MySQL） | `coverage internal/service/: 73.0% (1821/2495), minimum 70% [ok]`；调度三包 `config 7.1%`、`job 70.6%`、`schedule 89.5%` 均过 |
+| `TEST_DATABASE_DSN=<pgsql> bash hack/test-coverage.sh`（PostgreSQL） | `coverage internal/service/: 72.9% (1818/2495), minimum 70% [ok]`；调度三包 `config 7.1%`、`job 69.6%`、`schedule 89.5%` 均过 |
+| `bash hack/test-integration.sh postgres ./app/job/integration` | `PASS`，`coverage: 67.8%` |
+| `cd web && npm run build` | `✓ built in 2.20s` |
+
+### 覆盖率底线
+
+| 包 | 本次测量 | 底线 |
+| --- | --- | --- |
+| `app/job/internal/service/config` | 7.1% (1/14) | 6 |
+| `app/job/internal/service/job` | 68.5%–70.6% | 67 |
+| `app/job/internal/service/schedule` | 89.5% (51/57) | 88 |
+
+`job` 包保留了比「测量值减一」更低的底线：两次运行分别测得 68.5% 与 70.6%，取 67 以吸收集成测试的波动。
