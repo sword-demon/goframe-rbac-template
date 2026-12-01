@@ -357,7 +357,9 @@ func jobAuditRow(t *testing.T, jobID int64) (detail jobAuditDetail, actorID int6
 	if err := dao.SysAuditLog.Ctx(context.Background()).
 		Where(columns.Action, "job.update").
 		Where(columns.ResourceId, strconv.FormatInt(jobID, 10)).
-		OrderDesc(columns.Id).
+		// The first of the two updates: it is the one whose request id and detail the
+		// assertions below describe. The newest row would belong to the re-enable.
+		OrderAsc(columns.Id).
 		Scan(&row); err != nil {
 		t.Fatalf("read the job.update audit row of job %d: %v", jobID, err)
 	}

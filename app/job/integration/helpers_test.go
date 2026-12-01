@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gtime"
 
 	"github.com/sword-demon/goframe-rbac-template/app/job/internal/consts"
@@ -59,10 +60,35 @@ func setOverlapPolicy(t *testing.T, code, policy string) {
 	}
 }
 
+// drainQueue closes out anything still queued or running when a scenario ends.
+//
+// The suite shares one database, and a leftover row would be claimed by the next
+// scenario's runners: its handler would run again, its id would show up in counts
+// that belong to another test, and an unfinished row of the job under test would
+// turn the next overlap scenario into a skip. Each scenario therefore leaves an
+// empty queue behind, whatever it asserted.
+func drainQueue(t *testing.T) {
+	t.Helper()
+	if _, err := g.DB().Exec(context.Background(),
+		"UPDATE "+dao.SysJobRun.Table()+" SET "+
+			dao.SysJobRun.Columns().Status+" = ?, "+
+			dao.SysJobRun.Columns().FinishedAt+" = ?, "+
+			dao.SysJobRun.Columns().ErrorMessage+" = ?, "+
+			dao.SysJobRun.Columns().ClaimedBy+" = NULL, "+
+			dao.SysJobRun.Columns().LeaseExpiresAt+" = NULL "+
+			"WHERE "+dao.SysJobRun.Columns().Status+" IN (?, ?)",
+		consts.RunStatusFailure, gtime.Now(), "superseded by a later scenario",
+		consts.RunStatusQueued, consts.RunStatusRunning,
+	); err != nil {
+		t.Errorf("drain the queue: %v", err)
+	}
+}
+
 // enqueue records count triggers of a job, as the cron entry or a manual trigger
 // does, and returns their ids.
 func enqueue(t *testing.T, code string, count int) []int64 {
 	t.Helper()
+	t.Cleanup(func() { drainQueue(t) })
 	jobRow := jobOf(t, code)
 	ids := make([]int64, 0, count)
 	for range count {
@@ -211,6 +237,7 @@ func isTerminal(status string) bool {
 // is what a crashed instance leaves behind.
 func plantRunning(t *testing.T, code string, startedAgo, leaseOffset time.Duration) int64 {
 	t.Helper()
+	t.Cleanup(func() { drainQueue(t) })
 	jobRow := jobOf(t, code)
 	now := gtime.Now()
 	id, err := dao.SysJobRun.Ctx(context.Background()).Data(do.SysJobRun{

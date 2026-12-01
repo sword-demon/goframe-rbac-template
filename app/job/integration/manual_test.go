@@ -59,7 +59,7 @@ func TestManualTriggerIsClaimedAndKeepsItsOrigin(t *testing.T) {
 	if finished.OperatorId != manualOperator {
 		t.Errorf("operator_id = %d after the execution, want %d", finished.OperatorId, manualOperator)
 	}
-	if finished.ClaimedBy == "" || finished.LeaseExpiresAt != nil {
+	if finished.ClaimedBy != "" || finished.LeaseExpiresAt != nil {
 		t.Errorf("finished run holds claimed_by=%q lease=%v, want the claim released", finished.ClaimedBy, finished.LeaseExpiresAt)
 	}
 	if finished.StartedAt == nil || finished.FinishedAt == nil {
@@ -124,6 +124,7 @@ func TestManualTriggerHonoursTheOverlapPolicy(t *testing.T) {
 // marked manual and attributed to the operator who asked for it.
 func enqueueManual(t *testing.T, code string, operatorID int64) int64 {
 	t.Helper()
+	t.Cleanup(func() { drainQueue(t) })
 	jobRow := jobOf(t, code)
 	id, err := service.Enqueue(context.Background(), jobRow.Id, code, consts.TriggerManual, operatorID)
 	if err != nil {

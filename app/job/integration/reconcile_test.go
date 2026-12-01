@@ -155,6 +155,7 @@ func TestReconciledScheduleFiresWithoutRestart(t *testing.T) {
 // repeats every two seconds.
 func reconcileOnce(t *testing.T, scheduler *schedule.Scheduler) schedule.Result {
 	t.Helper()
+	t.Cleanup(func() { drainQueue(t) })
 	ctx := context.Background()
 	schedules, err := service.Schedulable(ctx)
 	if err != nil {
