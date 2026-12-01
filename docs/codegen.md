@@ -23,6 +23,7 @@
 1. 表已经通过迁移建好并应用。
 2. `app/codegen` 位于仓库根，按 `go.mod` 定位 root。
 3. DSN 取 `DATABASE_DSN`；没有则读 `app/admin/manifest/config/config.yaml`。**不读** `app/admin/hack/config.yaml`。
+4. 链接的 scheme 决定方言：`mysql:`（MySQL 8，information_schema）或 `pgsql:` / `postgres:` / `postgresql:`（PostgreSQL 17，pg_catalog）。两种写法都接受 GoFrame 链接（`pgsql:user:pass@tcp(host:port)/db`）和 URL（`postgres://user:pass@host:port/db`）。
 
 ## 命令
 
@@ -198,10 +199,17 @@ fields:
 | `JSON` / `JSONB` | textarea |
 | 未知 | input + 警告（不猜） |
 
+两个方言的物理类型名都映射到同一套 `schema.Kind`（`bigserial`/`int8`、`bpchar`、`numeric`、`timestamptz` 等 PostgreSQL 拼写与 MySQL 等价类型同组），所以模板、控件和 `dict`/`mask` 规则完全共享。反查层把方言差异归一化后再交给规格推导：
+
+- 默认值去掉类型转换（`'abc'::character varying` → `abc`、`1::smallint` → `1`）；序列默认（`nextval(...)` / identity）视为自增而不是默认值。
+- 数值默认值统一成最短字面量（MySQL 的 `0.00` 与 PostgreSQL 的 `0` 都变成 `0`），避免两个方言生成不同的 `d:` 标签与表单初值。
+- 字符长度取 `atttypmod - 4`，与 MySQL 的 `CHARACTER_MAXIMUM_LENGTH` 对齐；非字符类型为 0。
+- 表/列注释分别取自 `obj_description` 与 `col_description`，与 MySQL 的 `TABLE_COMMENT`/`COLUMN_COMMENT` 同义。
+
 ## 测试
 
 - golden：最小表 `sys_demo` 与富表 `sys_notice_type` 的全部产物。
-- 反查：MySQL 8 与 PostgreSQL 17 同一套测试体。
+- 反查：MySQL 8 与 PostgreSQL 17 同一套测试体（`TEST_DATABASE_DSN` 的 scheme 选方言、DDL 与反查器），断言列数、主键/自增、默认值、长度、注释与类型族完全一致；未知类型在两方言上都落到 `KindUnknown` 并由 `validate` 给出相同警告。
 - CLI：`init --yes`、`generate --dry-run`、`--force`、重复生成幂等、`overrides/` 优先级、`validate` 失败路径。
 - 编译冒烟：生成到临时目录后 `gofmt -l` 为空、`go build ./...` 通过。
 - 端到端人工验收入 `docs/testing.md`。

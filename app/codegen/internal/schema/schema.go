@@ -26,7 +26,7 @@ func KindOf(dbType string) Kind {
 		return KindInt64
 	case "int", "integer", "smallint", "tinyint", "mediumint", "serial", "smallserial", "int2", "int4":
 		return KindInt
-	case "varchar", "character varying", "char", "character", "text", "mediumtext", "longtext", "tinytext", "citext", "uuid", "json", "jsonb":
+	case "varchar", "character varying", "char", "character", "bpchar", "text", "mediumtext", "longtext", "tinytext", "citext", "uuid", "json", "jsonb":
 		return KindString
 	case "datetime", "timestamp", "timestamptz", "date", "time", "timestamp without time zone", "timestamp with time zone":
 		return KindTime

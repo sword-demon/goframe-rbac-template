@@ -74,7 +74,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	root, _, db, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	root, _, db, loader, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
 	if code != 0 {
 		return code
 	}
@@ -97,7 +97,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		}
 		*tableName = loaded.Table
 	}
-	table, err := introspect.NewMySQL(db).Table(ctx, *tableName)
+	table, err := loader.Table(ctx, *tableName)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -206,13 +206,12 @@ func runGenerate(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	root, dsn, db, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	root, dsn, db, loader, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
 	if code != 0 {
 		return code
 	}
 	defer db.Close()
 
-	loader := introspect.NewMySQL(db)
 	if _, err := generate.Generate(ctx, loader, root, *module, *force, *dryRun, stdout); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -254,7 +253,7 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	root, _, db, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	root, _, db, loader, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
 	if code != 0 {
 		return code
 	}
@@ -265,7 +264,7 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	table, err := introspect.NewMySQL(db).Table(ctx, loaded.Table)
+	table, err := loader.Table(ctx, loaded.Table)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -279,27 +278,33 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func openProject(ctx context.Context, rootFlag, dsnFlag string, stderr io.Writer) (string, string, *sql.DB, int) {
+func openProject(ctx context.Context, rootFlag, dsnFlag string, stderr io.Writer) (string, string, *sql.DB, introspect.Loader, int) {
 	root := rootFlag
 	if root == "" {
 		found, err := project.FindRoot(".")
 		if err != nil {
 			fmt.Fprintln(stderr, err)
-			return "", "", nil, 1
+			return "", "", nil, nil, 1
 		}
 		root = found
 	}
 	dsn, err := project.DSN(root, dsnFlag)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return "", "", nil, 1
+		return "", "", nil, nil, 1
 	}
-	db, err := database.OpenMySQL(ctx, dsn)
+	db, dialect, err := database.Open(ctx, dsn)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return "", "", nil, 1
+		return "", "", nil, nil, 1
 	}
-	return root, dsn, db, 0
+	loader, err := introspect.New(dialect, db)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		_ = db.Close()
+		return "", "", nil, nil, 1
+	}
+	return root, dsn, db, loader, 0
 }
 
 func usage(out io.Writer) {

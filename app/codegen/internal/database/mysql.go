@@ -32,7 +32,7 @@ func MySQLDSN(link string) (string, error) {
 	case strings.HasPrefix(value, "mysql:"):
 		return strings.TrimPrefix(value, "mysql:"), nil
 	case strings.HasPrefix(value, "pgsql:"), strings.HasPrefix(value, "postgres:"), strings.HasPrefix(value, "postgresql:"):
-		return "", fmt.Errorf("PostgreSQL 反查在票 05 实现: %s", link)
+		return "", fmt.Errorf("PostgreSQL 链接不能按 MySQL 解析，请使用 database.Open: %s", link)
 	case strings.Contains(value, "@") && strings.Contains(value, "/"):
 		return value, nil
 	default:

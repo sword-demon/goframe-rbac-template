@@ -12,6 +12,23 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/schema"
 )
 
+// Loader reads one table into the dialect-neutral shape.
+type Loader interface {
+	Table(ctx context.Context, name string) (schema.Table, error)
+}
+
+// New returns the introspector for the dialect the DSN selected.
+func New(dialect string, db *sql.DB) (Loader, error) {
+	switch dialect {
+	case "mysql":
+		return NewMySQL(db), nil
+	case "pgsql":
+		return NewPostgres(db), nil
+	default:
+		return nil, fmt.Errorf("未知方言 %q", dialect)
+	}
+}
+
 // MySQL reads MySQL 8 metadata from information_schema.
 type MySQL struct {
 	db *sql.DB
@@ -57,7 +74,7 @@ func (m *MySQL) Table(ctx context.Context, name string) (schema.Table, error) {
 		if err = rows.Scan(&columnName, &dataType, &nullable, &length, &columnComment, &columnKey, &extra, &defaultValue); err != nil {
 			return schema.Table{}, err
 		}
-		table.Columns = append(table.Columns, schema.Column{
+		table.Columns = append(table.Columns, canonicalDefault(schema.Column{
 			Name:          columnName,
 			DBType:        strings.ToLower(dataType),
 			Nullable:      nullable == "YES",
@@ -67,7 +84,7 @@ func (m *MySQL) Table(ctx context.Context, name string) (schema.Table, error) {
 			AutoIncrement: strings.Contains(strings.ToLower(extra), "auto_increment"),
 			HasDefault:    defaultValue.Valid,
 			Default:       defaultValue.String,
-		})
+		}))
 	}
 	if err = rows.Err(); err != nil {
 		return schema.Table{}, err
