@@ -39,8 +39,26 @@ jobs:
       - run: npm run build
       - run: npm run test
 
+  # The same integration suite runs once per supported dialect; the DSN in the
+  # matrix leg is what the harness reads to pick the driver, the migration
+  # directory and the isolation strategy (throwaway database on MySQL, throwaway
+  # schema on PostgreSQL). Both database services are declared for every leg
+  # because GitHub Actions cannot declare a service conditionally: the leg that
+  # does not use a server simply ignores it, and both boot in parallel.
   integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # MySQL creates (and drops) its own goframe_rbac_it_* database, so the
+          # DSN deliberately carries no database name.
+          - dialect: mysql
+            database_dsn: "mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC"
+          # PostgreSQL only creates an it_* schema, so the DSN must name a real
+          # database the role can create schemas and the citext extension in.
+          - dialect: postgres
+            database_dsn: "pgsql:postgres:root@tcp(127.0.0.1:5432)/postgres?sslmode=disable"
     services:
       mysql:
         image: mysql:8.0
@@ -54,30 +72,48 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres -d postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Integration tests and coverage gate
+      - name: Integration tests and coverage gate (${{ matrix.dialect }})
         env:
-          TEST_DATABASE_DSN: "mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC"
+          TEST_DATABASE_DSN: ${{ matrix.database_dsn }}
         run: bash hack/test-coverage.sh
 
   compose-smoke:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [mysql, postgres]
     steps:
       - uses: actions/checkout@v4
-      - name: Compose smoke
+      - name: Compose smoke (${{ matrix.db }})
         env:
           ADMIN_INITIAL_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
+          SMOKE_DB: ${{ matrix.db }}
           SMOKE_HTTP_PORT: "18080"
-          SMOKE_LOG_DIR: ${{ runner.temp }}/compose-smoke-logs
+          SMOKE_LOG_DIR: ${{ runner.temp }}/compose-smoke-logs-${{ matrix.db }}
         run: bash hack/smoke-compose.sh
-      - name: Upload compose logs on failure
+      - name: Upload compose logs on failure (${{ matrix.db }})
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: compose-smoke-logs
-          path: ${{ runner.temp }}/compose-smoke-logs
+          name: compose-smoke-logs-${{ matrix.db }}
+          path: ${{ runner.temp }}/compose-smoke-logs-${{ matrix.db }}
           if-no-files-found: ignore
