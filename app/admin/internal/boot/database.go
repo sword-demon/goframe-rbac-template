@@ -1,89 +1,31 @@
 package boot
 
 import (
-	"os"
-	"strings"
-
-	"github.com/gogf/gf/v2/database/gdb"
-	"github.com/gogf/gf/v2/frame/g"
+	"github.com/sword-demon/goframe-rbac-template/utility/db"
 )
 
-// dialect identifies the SQL dialect of the configured database. The DSN scheme
-// is its only source of truth, so the decision lives here and nowhere else.
-type dialect string
+// dialect is the repository-wide dialect decision. The alias keeps the seeding
+// code (regions.go) and its DSN handling reading the same way as before the
+// bootstrap moved into utility/db, where the job process can share it.
+type dialect = db.Dialect
 
 const (
-	dialectMySQL    dialect = "mysql"
-	dialectPostgres dialect = "pgsql"
+	dialectMySQL    = db.MySQL
+	dialectPostgres = db.Postgres
 )
 
-// dialectOf reports the dialect a DSN or link belongs to. Both `DATABASE_DSN`
-// and config.yaml links start with the driver scheme; the migrate CLI spelling
-// `postgres://` is accepted as well.
-func dialectOf(dsn string) dialect {
-	scheme, _, _ := strings.Cut(dsn, ":")
-	switch strings.ToLower(scheme) {
-	case "pgsql", "postgres", "postgresql":
-		return dialectPostgres
-	default:
-		return dialectMySQL
-	}
+// dialectOf reports the dialect a DSN or link belongs to.
+func dialectOf(link string) dialect {
+	return db.DialectOf(link)
 }
 
 // currentDialect reports the dialect of the default database group, so callers
 // do not have to inspect configuration themselves.
 func currentDialect() dialect {
-	config := g.DB().GetConfig()
-	if config == nil {
-		return dialectMySQL
-	}
-	if config.Link != "" {
-		return dialectOf(config.Link)
-	}
-	return dialectOf(config.Type)
+	return db.CurrentDialect()
 }
 
 // ConfigureDatabase allows container deployments to override the YAML DSN.
 func ConfigureDatabase() error {
-	dsn := os.Getenv("DATABASE_DSN")
-	if dsn == "" {
-		return nil
-	}
-	return gdb.SetConfigGroup("default", gdb.ConfigGroup{{Link: normalizeDSN(dsn)}})
-}
-
-// normalizeDSN pins PostgreSQL sessions to UTC so TIMESTAMPTZ values are
-// rendered consistently regardless of the server default.
-func normalizeDSN(dsn string) string {
-	if dialectOf(dsn) != dialectPostgres {
-		return dsn
-	}
-	base, query, hasQuery := splitLinkQuery(dsn)
-	if !hasQuery || query == "" {
-		return base + "?timezone=UTC"
-	}
-	params := strings.Split(query, "&")
-	found := false
-	for i, param := range params {
-		key, _, _ := strings.Cut(param, "=")
-		if strings.EqualFold(key, "timezone") {
-			params[i] = "timezone=UTC"
-			found = true
-		}
-	}
-	if !found {
-		params = append(params, "timezone=UTC")
-	}
-	return base + "?" + strings.Join(params, "&")
-}
-
-// splitLinkQuery splits a link at the query separator that follows the address
-// section, so a '?' inside the password is not mistaken for it.
-func splitLinkQuery(link string) (base, query string, hasQuery bool) {
-	rest, offset := link, 0
-	if i := strings.LastIndexByte(link, ')'); i >= 0 {
-		rest, offset = link[i+1:], i+1
-	}
-	base, query, hasQuery = strings.Cut(rest, "?")
-	return link[:offset] + base, query, hasQuery
+	return db.ConfigureDatabase()
 }
