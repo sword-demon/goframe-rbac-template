@@ -29,6 +29,11 @@ COMPOSE_POSTGRES = ROOT / "docker-compose.postgres.yml"
 
 DIALECTS = ("mysql", "postgres")
 
+# APP_SCHEMES mirrors the DSN schemes the application's dialect detection
+# accepts (app/admin/internal/boot/database.go, dialectOf). The smoke redaction
+# has to cover every one of them, so the list is asserted rather than assumed.
+APP_SCHEMES = ("mysql", "pgsql", "postgres", "postgresql")
+
 failures: list[str] = []
 
 
@@ -211,12 +216,32 @@ def main() -> int:
         fail("ci.yml compose-smoke upload path must match the per-dialect log directory")
 
     # --- smoke script: shared -------------------------------------------------
-    if "login_body}" in smoke and "fail \"admin login returned no access token" in smoke:
-        fail("smoke must not print the login response body on failure")
+    # The login response carries the access token, so it must never reach a
+    # failure message or a console line. Checking for the leak itself (rather
+    # than for one exact sentence) keeps the assertion alive when the wording
+    # changes: assigning or piping `login_body` is fine, printing it is not.
+    leaked = [
+        line.strip()
+        for line in smoke.splitlines()
+        if re.search(r"(?:^|[\s;&|(])(?:fail|echo)\s[^\n]*\blogin_body\b", line)
+    ]
+    if leaked:
+        fail(f"smoke must not print the login response body on failure, found: {leaked[0]}")
+    if "login_body" not in smoke:
+        fail("smoke must parse the login response from login_body")
 
     if "compose logs --no-color >" in smoke and "compose.log" in smoke:
         if "redact" not in smoke and "sed -E" not in smoke:
             fail("compose log artifact must be redacted before upload")
+
+    # `docker compose ps` prints the migrate COMMAND column, which holds the full
+    # database URL, so that artifact needs the same redaction as the logs.
+    ps_artifact = [line for line in smoke.splitlines() if "compose-ps.txt" in line]
+    if not ps_artifact:
+        fail("smoke must write `compose ps` to compose-ps.txt for the uploaded artifact")
+    for line in ps_artifact:
+        if "redact" not in line:
+            fail(f"smoke must redact the compose ps artifact, found: {line.strip()}")
 
     if "migrate" in compose and "down" not in smoke:
         fail("smoke must exercise the migration down path")
@@ -275,12 +300,23 @@ def main() -> int:
         body = redaction.group(1)
         for pattern, description in (
             (r"\(postgresql\|postgres\|mysql\)://", "postgres:// URLs"),
-            (r"\(mysql\|pgsql\):", "GoFrame mysql:/pgsql: links"),
             (r"password=", "libpq password= source strings"),
             (r"accessToken", "access tokens"),
         ):
             if not re.search(pattern, body):
                 fail(f"smoke redaction must cover {description}")
+        # Every scheme the application's dialect detection accepts has to be
+        # redacted in its `scheme:user:pass@` link spelling. Reading the schemes
+        # out of the alternation keeps the check honest when one is added or
+        # dropped: the set is compared against the application's own list.
+        link_group = re.search(r"\(\(([a-z|]+)\):\[\^:", body)
+        if not link_group:
+            fail("smoke redaction must cover GoFrame scheme:user:pass@ links")
+        else:
+            covered = set(link_group.group(1).split("|"))
+            for scheme in sorted(APP_SCHEMES):
+                if scheme not in covered:
+                    fail(f"smoke redaction must cover the GoFrame {scheme}: link spelling")
         if "REDACTED" not in body:
             fail("smoke redaction must replace secrets with a marker")
 

@@ -189,7 +189,7 @@ func TestErrorContractAndPagination(t *testing.T) {
 	assertEmptyList(t, emptyAudit)
 
 	// Hiding a table makes the next query against it fail with an internal error.
-	defer hideTable(t, "sys_role")()
+	defer testDB.hideTable(t, "sys_role")()
 	res = admin.do(t, "GET", "/api/v1/roles", nil)
 	expect(t, res, http.StatusInternalServerError, "SYSTEM_INTERNAL_ERROR")
 }

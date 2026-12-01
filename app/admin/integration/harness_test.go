@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -31,11 +32,21 @@ const (
 	mysqlDatabasePrefix = "goframe_rbac_it_"
 	// postgresSchemaPrefix names the random schema every PostgreSQL run creates.
 	postgresSchemaPrefix = "it_"
+	// postgresPublicSchema is where the citext extension lives. It is part of
+	// every search_path the harness sets, so the extension is shared by all
+	// runs and never dropped with a throwaway schema.
+	postgresPublicSchema = "public"
 	// migrationsMySQL and migrationsPostgres are the migration directories
 	// under app/admin/manifest/sql, one per dialect.
 	migrationsMySQL    = "mysql"
 	migrationsPostgres = "postgres"
 )
+
+// postgresSchemes is the single source of truth for the scheme spellings that
+// select PostgreSQL. It mirrors the application's dialect detection
+// (app/admin/internal/boot/dialectOf), so a DSN the application accepts is a
+// DSN the harness accepts.
+var postgresSchemes = []string{dialectPostgres, "postgres", "postgresql"}
 
 // testDatabase is the disposable database (MySQL) or schema (PostgreSQL) a
 // single integration run owns. Everything dialect specific about the harness —
@@ -57,16 +68,19 @@ type testDatabase struct {
 	params []string
 	mysql  *mysql.Config
 	// admin is the maintenance connection, opened before the per-run isolation
-	// exists. schemas snapshots the it_* schemas that predate the run so the
-	// residue check cannot blame a concurrent suite.
-	admin   *sql.DB
-	schemas []string
+	// exists.
+	admin *sql.DB
+	// citextSchema is the schema holding the citext extension; it is part of
+	// this run's search_path.
+	citextSchema string
 }
 
 // postgresLinkPattern mirrors the GoFrame database link that both the
 // application and hack/test-integration.sh use:
 // pgsql:user:pass@tcp(host:port)/database?sslmode=disable
-var postgresLinkPattern = regexp.MustCompile(`(?i)^(?:pgsql|postgres|postgresql):(.*?):(.*?)@\w+\(([^)]+)\)/([^?]*)(?:\?(.*))?$`)
+var postgresLinkPattern = regexp.MustCompile(
+	`(?i)^(?:` + strings.Join(postgresSchemes, "|") + `):(.*?):(.*?)@\w+\(([^)]+)\)/([^?]*)(?:\?(.*))?$`,
+)
 
 // newTestDatabase selects the dialect from the TEST_DATABASE_DSN scheme and
 // opens the maintenance connection used to create and drop the isolation.
@@ -75,10 +89,10 @@ func newTestDatabase(raw string) (*testDatabase, error) {
 	if !ok || scheme == "" {
 		return nil, fmt.Errorf("TEST_DATABASE_DSN must carry a scheme, got %q", raw)
 	}
-	switch strings.ToLower(scheme) {
-	case dialectMySQL:
+	switch {
+	case strings.EqualFold(scheme, dialectMySQL):
 		return newMySQLTestDatabase(strings.TrimPrefix(raw, scheme+":"))
-	case "pgsql", "postgres", "postgresql":
+	case isPostgresScheme(scheme):
 		return newPostgresTestDatabase(raw)
 	default:
 		return nil, fmt.Errorf("TEST_DATABASE_DSN scheme %q is not supported; use mysql: or pgsql:", scheme)
@@ -184,25 +198,47 @@ func splitHostPort(address string) (host, port string) {
 	return address, ""
 }
 
+// isPostgresScheme reports whether scheme selects the PostgreSQL driver. It is
+// the only place the set of PostgreSQL spellings is listed.
 func isPostgresScheme(scheme string) bool {
-	switch strings.ToLower(scheme) {
-	case "pgsql", "postgres", "postgresql":
-		return true
-	default:
-		return false
-	}
+	return slices.ContainsFunc(postgresSchemes, func(candidate string) bool {
+		return strings.EqualFold(candidate, scheme)
+	})
 }
 
 // postgresSource renders the lib/pq keyword connection string the harness uses
 // for its own connections. extra parameters are appended last so they win over
-// the ones carried by TEST_DATABASE_DSN.
+// the ones carried by TEST_DATABASE_DSN. Values are quoted with pq's own
+// escaping rules, so a password holding a quote or a backslash round-trips.
 func (db *testDatabase) postgresSource(extra ...string) string {
 	params := append([]string{"sslmode=disable"}, db.params...)
 	params = append(params, extra...)
 	return fmt.Sprintf(
-		"host=%s port=%s user=%s password='%s' dbname=%s %s",
-		db.host, db.port, db.user, db.pass, db.database, strings.Join(params, " "),
+		"host=%s port=%s user=%s password=%s dbname=%s %s",
+		pqQuote(db.host), pqQuote(db.port), pqQuote(db.user), pqQuote(db.pass),
+		pqQuote(db.database), strings.Join(params, " "),
 	)
+}
+
+// pqQuote renders value as a lib/pq quoted string literal: surrounded by single
+// quotes, with backslashes and single quotes escaped.
+func pqQuote(value string) string {
+	escaped := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value)
+	return "'" + escaped + "'"
+}
+
+// searchPath is the PostgreSQL search_path every connection of this run uses.
+// It names the throwaway schema first so the migration DDL and the application
+// resolve their own tables there, then the schema that owns citext, then public.
+// The extension is never dropped with the throwaway schema because it is created
+// outside it (see ensureCitext).
+func (db *testDatabase) searchPath() string {
+	path := []string{db.schema}
+	if db.citextSchema != "" {
+		path = append(path, db.citextSchema)
+	}
+	path = append(path, postgresPublicSchema)
+	return strings.Join(slices.Compact(slices.Clone(path)), ",")
 }
 
 // createIsolation creates the disposable database (MySQL) or schema
@@ -216,16 +252,67 @@ func (db *testDatabase) createIsolation(ctx context.Context) error {
 		}
 		return nil
 	}
-	db.schema = fmt.Sprintf("%s%d", postgresSchemaPrefix, time.Now().UnixNano())
-	existing, err := db.postgresSchemas(ctx)
-	if err != nil {
+	if err := db.ensureCitext(ctx); err != nil {
 		return err
 	}
-	db.schemas = existing
-	if _, err = db.admin.ExecContext(ctx, `CREATE SCHEMA "`+db.schema+`"`); err != nil {
+	db.schema = fmt.Sprintf("%s%d", postgresSchemaPrefix, time.Now().UnixNano())
+	if _, err := db.admin.ExecContext(ctx, `CREATE SCHEMA "`+db.schema+`"`); err != nil {
 		return fmt.Errorf("create schema %s: %w", db.schema, err)
 	}
 	return nil
+}
+
+// ensureCitext makes the citext extension resolvable from this run's
+// search_path, and records the schema it lives in.
+//
+// The extension is database wide, so `CREATE EXTENSION IF NOT EXISTS citext` in
+// the first migration is a no-op once any schema of that database owns it — a
+// reusable database such as the documented `goframe_rbac` one, where an earlier
+// run already installed it in public. Creating it up front, outside the
+// throwaway schema, keeps it available to every run and out of reach of
+// `DROP SCHEMA … CASCADE`.
+func (db *testDatabase) ensureCitext(ctx context.Context) error {
+	schema, err := db.citextSchemaName(ctx)
+	if err != nil {
+		return err
+	}
+	if schema != "" {
+		db.citextSchema = schema
+		return nil
+	}
+	if _, err = db.admin.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS citext SCHEMA `+quoteIdentifier(postgresPublicSchema)); err != nil {
+		// A concurrent run can win the race between the lookup and the create.
+		if schema, lookupErr := db.citextSchemaName(ctx); lookupErr == nil && schema != "" {
+			db.citextSchema = schema
+			return nil
+		}
+		return fmt.Errorf("create citext extension: %w", err)
+	}
+	db.citextSchema = postgresPublicSchema
+	return nil
+}
+
+// citextSchemaName returns the schema holding citext, or "" when the database
+// has not installed the extension yet.
+func (db *testDatabase) citextSchemaName(ctx context.Context) (string, error) {
+	var schema string
+	err := db.admin.QueryRowContext(ctx,
+		"SELECT n.nspname FROM pg_extension AS e JOIN pg_namespace AS n ON n.oid = e.extnamespace WHERE e.extname = 'citext'",
+	).Scan(&schema)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("look up the citext extension: %w", err)
+	default:
+		return schema, nil
+	}
+}
+
+// quoteIdentifier double-quotes a PostgreSQL identifier, so a schema name can
+// be interpolated into DDL safely.
+func quoteIdentifier(identifier string) string {
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
 }
 
 // appLink is the DATABASE_DSN the application under test boots with. The
@@ -237,7 +324,7 @@ func (db *testDatabase) appLink() string {
 		app.DBName = db.schema
 		return "mysql:" + app.FormatDSN()
 	}
-	params := append(slices.Clone(db.params), "search_path="+db.schema)
+	params := append(slices.Clone(db.params), "search_path="+db.searchPath())
 	return fmt.Sprintf(
 		"pgsql:%s:%s@tcp(%s:%s)/%s?%s",
 		db.user, db.pass, db.host, db.port, db.database, strings.Join(params, "&"),
@@ -289,7 +376,7 @@ func (db *testDatabase) openMigrationConnection() (*sql.DB, error) {
 		}
 		return connection, nil
 	}
-	connection, err := sql.Open("postgres", db.postgresSource("search_path="+db.schema))
+	connection, err := sql.Open("postgres", db.postgresSource("search_path="+db.searchPath()))
 	if err != nil {
 		return nil, fmt.Errorf("open postgres migration connection: %w", err)
 	}
@@ -317,8 +404,7 @@ func (db *testDatabase) migrationsDir() (string, error) {
 }
 
 // dropIsolation removes everything this run created. MySQL drops the throwaway
-// database; PostgreSQL drops the throwaway schema and proves no it_* schema was
-// left behind.
+// database; PostgreSQL drops the throwaway schema and proves it is gone.
 func (db *testDatabase) dropIsolation(ctx context.Context) error {
 	if db.dialect == dialectMySQL {
 		if _, err := db.admin.ExecContext(ctx, "DROP DATABASE IF EXISTS `"+db.schema+"`"); err != nil {
@@ -326,28 +412,29 @@ func (db *testDatabase) dropIsolation(ctx context.Context) error {
 		}
 		return nil
 	}
-	if _, err := db.admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+db.schema+`" CASCADE`); err != nil {
+	if _, err := db.admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS `+quoteIdentifier(db.schema)+` CASCADE`); err != nil {
 		return fmt.Errorf("drop schema %s: %w", db.schema, err)
 	}
 	return db.assertNoSchemaResidue(ctx)
 }
 
-// assertNoSchemaResidue fails when the run left an it_* schema behind. Schemas
-// that already existed before the run are ignored so a concurrent suite on the
-// same server cannot fail this check.
+// assertNoSchemaResidue fails when this run's own schema survived the drop. Only
+// the schema this run created is asserted: any other it_* schema may belong to a
+// suite running concurrently against the same server, so it is reported as a
+// warning instead of failing this run.
 func (db *testDatabase) assertNoSchemaResidue(ctx context.Context) error {
 	remaining, err := db.postgresSchemas(ctx)
 	if err != nil {
 		return err
 	}
-	var residue []string
-	for _, schema := range remaining {
-		if !slices.Contains(db.schemas, schema) {
-			residue = append(residue, schema)
-		}
+	if slices.Contains(remaining, db.schema) {
+		return fmt.Errorf("PostgreSQL still holds this run's schema %s after the drop", db.schema)
 	}
-	if len(residue) > 0 {
-		return fmt.Errorf("PostgreSQL still holds integration schemas after the run: %s", strings.Join(residue, ", "))
+	if len(remaining) > 0 {
+		fmt.Fprintf(os.Stderr,
+			"[integration] warning: other it_* schemas exist (a concurrent or aborted run owns them): %s\n",
+			strings.Join(remaining, ", "),
+		)
 	}
 	return nil
 }
@@ -400,9 +487,9 @@ func (db *testDatabase) waitForReady(timeout time.Duration) error {
 
 // deletedAtSentinelColumns reports how many deleted_at columns of table satisfy
 // the "BIGINT NOT NULL DEFAULT 0" sentinel contract (ADR-0008).
-func deletedAtSentinelColumns(t *testing.T, table string) int64 {
+func (db *testDatabase) deletedAtSentinelColumns(t *testing.T, table string) int64 {
 	t.Helper()
-	if testDB.dialect == dialectMySQL {
+	if db.dialect == dialectMySQL {
 		return dbCount(t, `
 			SELECT COUNT(*) FROM information_schema.COLUMNS
 			WHERE TABLE_SCHEMA = DATABASE()
@@ -426,11 +513,14 @@ func deletedAtSentinelColumns(t *testing.T, table string) int64 {
 	)
 }
 
-// uniqueIndexOnColumns reports how many unique indexes cover exactly
-// (column, deleted_at), which is what keeps soft-deleted values reusable.
-func uniqueIndexOnColumns(t *testing.T, table, column string) int64 {
+// uniqueIndexOnColumns reports how many unique indexes cover exactly two
+// columns, one of them deleted_at and the other column, which is what keeps
+// soft-deleted values reusable. Both dialects count the same thing: a wider
+// index such as (code, deleted_at, extra) is not counted, because it does not
+// enforce uniqueness of (code, deleted_at) alone.
+func (db *testDatabase) uniqueIndexOnColumns(t *testing.T, table, column string) int64 {
 	t.Helper()
-	if testDB.dialect == dialectMySQL {
+	if db.dialect == dialectMySQL {
 		return dbCount(t, `
 			SELECT COUNT(*) FROM (
 				SELECT INDEX_NAME
@@ -439,7 +529,8 @@ func uniqueIndexOnColumns(t *testing.T, table, column string) int64 {
 				  AND TABLE_NAME = ?
 				  AND NON_UNIQUE = 0
 				GROUP BY INDEX_NAME
-				HAVING SUM(COLUMN_NAME = 'deleted_at') = 1
+				HAVING COUNT(*) = 2
+				   AND SUM(COLUMN_NAME = 'deleted_at') = 1
 				   AND SUM(COLUMN_NAME = ?) = 1
 			) AS uk`,
 			table, column,
@@ -471,13 +562,13 @@ func uniqueIndexOnColumns(t *testing.T, table, column string) int64 {
 // hideTable makes the next query against table fail, and returns a function
 // that restores the original name. MySQL and PostgreSQL spell the rename
 // differently; the test body only cares that the table disappears.
-func hideTable(t *testing.T, table string) func() {
+func (db *testDatabase) hideTable(t *testing.T, table string) func() {
 	t.Helper()
 	hidden := table + "_unavailable"
 	rename := func(from, to string) {
 		t.Helper()
 		statement := fmt.Sprintf("RENAME TABLE %s TO %s", from, to)
-		if testDB.dialect == dialectPostgres {
+		if db.dialect == dialectPostgres {
 			statement = fmt.Sprintf("ALTER TABLE %s RENAME TO %s", from, to)
 		}
 		if _, err := g.DB().Exec(context.Background(), statement); err != nil {

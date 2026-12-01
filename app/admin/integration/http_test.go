@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -350,6 +351,12 @@ func dbValue(t *testing.T, query string, args ...any) gdb.Value {
 func dbCount(t *testing.T, query string, args ...any) int64 {
 	t.Helper()
 	return dbValue(t, query, args...).Int64()
+}
+
+// execSQL runs a statement outside the API, so a test can act as an operator
+// would (for example editing a config value directly).
+func execSQL(query string, args ...any) (sql.Result, error) {
+	return g.DB().Exec(context.Background(), query, args...)
 }
 
 // nowUTC is the reference time tests compare against. Spelling it in Go keeps
