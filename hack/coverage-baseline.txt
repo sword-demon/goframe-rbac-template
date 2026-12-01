@@ -1,0 +1,37 @@
+# Per-package coverage floors for internal/service, enforced by
+# hack/check-coverage.sh on top of the documented 70% aggregate gate.
+#
+# Why: a single aggregate percentage hides a package collapsing while another
+# grows. The floors below are the merged unit+integration numbers measured on
+# 2026-12-01 (MySQL 8 and PostgreSQL 17 agree), each rounded down by one point
+# to leave room for refactoring noise.
+#
+# Rules:
+#   - a package that improves should have its floor raised to the new number
+#     minus one, in the same change that improves it;
+#   - lowering a floor needs a reason in the commit message;
+#   - adding a package means adding a line (hack/check-ci-contract.py fails
+#     until you do).
+#
+# Format: <source prefix>=<minimum percent>
+internal/service/audit/=74
+internal/service/auth/=78
+internal/service/authz/=90
+internal/service/config/=66
+internal/service/container/=95
+internal/service/dberr/=99
+internal/service/dept/=79
+internal/service/dict/=62
+internal/service/mask/=95
+internal/service/permission/=69
+internal/service/policy/=57
+internal/service/post/=40
+internal/service/rank/=49
+internal/service/refcache/=99
+internal/service/refdata/=99
+internal/service/region/=86
+internal/service/reqctx/=71
+internal/service/role/=76
+internal/service/scope/=82
+internal/service/token/=67
+internal/service/user/=71

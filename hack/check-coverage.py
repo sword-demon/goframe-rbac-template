@@ -3,9 +3,10 @@
 
 Usage: check-coverage.py <profile> <prefix>=<percent> [<prefix>=<percent>...]
 
-The prefix is matched against the source path of each coverage block; the
-longest matching prefix wins, so `internal/service/authz/` can be held to a
-stricter bar than `internal/service/`.
+Each block counts towards every threshold whose prefix it matches, so
+`internal/service/` (the aggregate) and `internal/service/authz/` (a package
+floor) are both meaningful: a narrower prefix adds a stricter floor without
+removing code from the aggregate.
 """
 
 from __future__ import annotations
@@ -38,18 +39,21 @@ def main(argv: list[str]) -> int:
         return 2
 
     blocks = read_blocks(argv[1])
-    thresholds: list[tuple[str, float]] = []
+    # A prefix may arrive twice (the documented aggregate gate plus a baseline
+    # floor); keep the strictest one so each prefix is counted once.
+    floors: dict[str, float] = {}
     for spec in argv[2:]:
         prefix, _, percent = spec.partition("=")
         if not prefix or not percent:
             print(f"invalid threshold {spec!r}", file=sys.stderr)
             return 2
         try:
-            thresholds.append((prefix, float(percent)))
+            minimum = float(percent)
         except ValueError:
             print(f"invalid percent in threshold {spec!r}", file=sys.stderr)
             return 2
-    thresholds.sort(key=lambda item: len(item[0]), reverse=True)
+        floors[prefix] = max(minimum, floors.get(prefix, 0.0))
+    thresholds = sorted(floors.items(), key=lambda item: len(item[0]), reverse=True)
 
     totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for location, (statements, covered) in blocks.items():
@@ -58,7 +62,6 @@ def main(argv: list[str]) -> int:
             if prefix in source:
                 totals[prefix][0] += statements
                 totals[prefix][1] += statements if covered else 0
-                break
 
     failed = False
     for prefix, minimum in sorted(thresholds, key=lambda item: item[0]):

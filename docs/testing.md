@@ -10,7 +10,10 @@
 - 集成包使用 `integration` 构建标签；普通 `go test ./...` 只运行单元测试。直接执行 `go test -tags integration ./app/admin/integration -count=1` 必须提供 `TEST_DATABASE_DSN`，缺少时立即失败并提示两条 make 命令。
 - 认证回归覆盖锁定后正确密码拒绝、过期失败窗口重置、并发失败计数、跨 Origin 刷新拒绝、同源刷新允许及刷新 Cookie 安全属性。失败窗口从数据库审计记录计算，用户行锁保护计数更新与失败审计的事务提交。无 Origin 的非浏览器请求允许刷新；带 Origin 的请求须与 Host 和 HTTP/HTTPS 模式一致。代理必须保留原始 Host（包括端口）；刷新 Cookie 默认按 Host 判定 `Secure`（非 `localhost`/回环地址即启用），集成测试用 `SECURITY_COOKIE_SECURE` 显式覆盖该默认并断言 Cookie 属性。
 - 前端：在 `web` 执行 `npm ci`、`vue-tsc --noEmit`、`npm run build`、`npm run test`（Vitest）。
-- 覆盖率门禁：`bash hack/test-coverage.sh` 合并单元与集成覆盖，要求 `internal/service` ≥70%、`internal/service/authz` ≥70%。该脚本按当前 `TEST_DATABASE_DSN`（未设置时自起 MySQL 容器）跑一遍集成，因此两库要**各跑一次**，各自合并、各自执行门禁。CI 的 integration matrix 直接执行该命令。
+- 覆盖率门禁分两层，都由 `bash hack/check-coverage.sh` 执行（`hack/test-coverage.sh` 负责合并 unit + integration profile 后调用它）：
+  - 聚合线：`internal/service` ≥70%、`internal/service/authz` ≥70%（文档化承诺）。
+  - 逐包底线：`hack/coverage-baseline.txt` 为 `internal/service` 下每个包记录一个下限（当前值 = 实测减 1 个点），防止某个包塌陷却被另一个包的增长掩盖。包变好时在同一次提交里把下限抬到新值减 1；下调需要写理由；新增包必须补一行，否则 `python3 hack/check-ci-contract.py` 失败。
+  - 该脚本按当前 `TEST_DATABASE_DSN`（未设置时自起 MySQL 容器）跑一遍集成，因此两库要**各跑一次**，各自合并、各自执行门禁。CI 的 integration matrix 直接执行。
 - Compose 冒烟：`SMOKE_DB=mysql bash hack/smoke-compose.sh`（默认）与 `SMOKE_DB=postgres bash hack/smoke-compose.sh`。脚本构建镜像、起栈、验证健康与就绪、断言 Swagger 与 OpenAPI 均关闭、经 nginx 管理员登录、重复执行 `migrate`/`seed` 后管理员/`super_admin`/Casbin 策略不重复、执行一次 `migrate down -all` 再 `up`，最后 `down -v`。失败时控制台与 `SMOKE_LOG_DIR` 日志均经过密码与令牌脱敏。可用 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT`、`SMOKE_PROJECT` 覆盖端口与项目名。
 - 静态契约：`python3 hack/check-migration-parity.py`（两方言目录版本集合、up/down 成对、PG DDL 类型映射与禁用写法）与 `python3 hack/check-ci-contract.py`（CI 与冒烟脚本的密钥、脱敏、回滚与双库 matrix 契约）。
 - CI：GitHub Actions 执行后端、前端、集成测试与覆盖率门禁，以及 Compose 冒烟；integration 与 compose-smoke 都按 MySQL/PostgreSQL 两库 matrix 执行。冒烟任务无论成败都按方言上传 `compose-smoke-logs-<dialect>` 日志。`python3 hack/check-ci-contract.py` 在 backend job 中守卫 CI 与冒烟脚本的密钥/日志契约，并覆盖 PG 分支。
@@ -36,15 +39,15 @@
 | 8 | JSON | 集成 `TestAuditDetailRoundTrips` 与既有认证回归；`grep -rn "JSON_EXTRACT\|JSON_UNQUOTE" app/` | 两库 `detail` 写入并可经数据库与审计 API 两条路径读回；5 次失败锁定、成功重置等认证回归两库通过；方言专属 JSON 函数零命中 |
 | 9 | 集成测试 | `make test-integration`、`make test-integration-pg`；无 DSN 跑 `go test -tags integration ./app/admin/integration` | 两库各自 ok（约 80s）；缺 DSN 时明确失败并提示 make 命令；PG 运行结束 `dropIsolation` 断言无 `it_*` schema 残留 |
 | 10 | Compose | `SMOKE_DB=mysql bash hack/smoke-compose.sh`、`SMOKE_DB=postgres bash hack/smoke-compose.sh` | 两库均输出 `smoke ok`：nginx、健康、就绪、Swagger/OpenAPI 关闭、管理员登录、migrate 幂等与 `down -all`→`up`、seed 幂等、行数 `1 1 1`；base 文件仍起 MySQL，PG 经 overlay 且顺序为 `migrate -> seed -> api` |
-| 11 | CI | `python3 hack/check-ci-contract.py`；`.github/workflows/ci.yml` 的 integration/compose-smoke matrix | `ci contract ok`；integration 与 compose-smoke 均为 mysql/postgres 双矩阵，两腿都跑 `hack/test-coverage.sh`；backend job 跑 `check-migration-parity.py` |
+| 11 | CI | `python3 hack/check-ci-contract.py`；`.github/workflows/ci.yml` 的 integration/compose-smoke matrix | `ci contract ok`；integration 与 compose-smoke 均为 mysql/postgres 双矩阵，两腿都跑 `hack/test-coverage.sh`；backend job 跑 `check-migration-parity.py`；契约同时守卫 `.dockerignore` 的本地配置排除规则与逐包覆盖率底线是否齐全 |
 | 12 | 代码与文档 | `cat app/admin/hack/config.yaml`；`grep -rln "citext\|JSONB\|pgsql\|postgres" app/admin/internal/dao app/admin/internal/model`；本组文档 | `gf gen dao` 仍以 MySQL link 为源；生成代码无方言引用；`migrations.md`/`testing.md`/`deployment.md`/`roadmap.md` 已反映双库命令与边界 |
 
 覆盖率（`bash hack/test-coverage.sh`，两库各一次）：
 
-| 方言 | `internal/service` | `internal/service/authz` | 门禁 |
-| --- | --- | --- | --- |
-| MySQL 8 | 71.8%（1414/1970） | 91.1%（41/45） | ok |
-| PostgreSQL 17 | 71.8%（1414/1970） | 91.1%（41/45） | ok |
+| 方言 | `internal/service`（含 authz） | `internal/service/authz` | 逐包底线 | 门禁 |
+| --- | --- | --- | --- | --- |
+| MySQL 8 | 72.2%（1455/2015） | 91.1%（41/45） | 22 条全部 ok | ok |
+| PostgreSQL 17 | 72.2%（1455/2015） | 91.1%（41/45） | 22 条全部 ok | ok |
 
 其余全量校验：`gofmt -l app` 无输出；`go build ./...`、`go vet ./...`、`go test ./...` 通过；前端 `npm ci` + `npm run build` + `npm run test` 通过（11 个文件、41 个用例）。
 
