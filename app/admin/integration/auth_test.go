@@ -43,10 +43,10 @@ func TestLoginSuccess(t *testing.T) {
 	if s.refresh == "" {
 		t.Fatalf("login did not set a refresh_token cookie")
 	}
-	if got := dbCount(t, "SELECT COUNT(*) FROM sys_access_token WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP()", hashToken(s.access)); got != 1 {
+	if got := dbCount(t, "SELECT COUNT(*) FROM sys_access_token WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?", hashToken(s.access), nowUTC()); got != 1 {
 		t.Fatalf("active access token rows = %d, want 1", got)
 	}
-	if got := dbCount(t, "SELECT COUNT(*) FROM sys_refresh_token WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP()", hashToken(s.refresh)); got != 1 {
+	if got := dbCount(t, "SELECT COUNT(*) FROM sys_refresh_token WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?", hashToken(s.refresh), nowUTC()); got != 1 {
 		t.Fatalf("active refresh token rows = %d, want 1", got)
 	}
 
@@ -277,7 +277,7 @@ func TestAccountLockout(t *testing.T) {
 	if got := dbCount(t, "SELECT failed_login_count FROM sys_user WHERE id = ?", userID); got != 5 {
 		t.Fatalf("failed_login_count = %d, want 5", got)
 	}
-	if got := dbCount(t, "SELECT COUNT(*) FROM sys_user WHERE id = ? AND locked_until IS NOT NULL AND locked_until > UTC_TIMESTAMP()", userID); got != 1 {
+	if got := dbCount(t, "SELECT COUNT(*) FROM sys_user WHERE id = ? AND locked_until IS NOT NULL AND locked_until > ?", userID, nowUTC()); got != 1 {
 		t.Fatalf("locked_until was not persisted for user %d", userID)
 	}
 
@@ -294,7 +294,8 @@ func TestAccountLockout(t *testing.T) {
 		t.Fatalf("initial wrong password unexpectedly succeeded")
 	}
 	expect(t, res, http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS")
-	if _, err = g.DB().Exec(context.Background(), "UPDATE sys_audit_log SET created_at = UTC_TIMESTAMP() - INTERVAL 16 MINUTE WHERE actor_id = ?", windowUserID); err != nil {
+	failureWindow := nowUTC().Add(-16 * time.Minute)
+	if _, err = g.DB().Exec(context.Background(), "UPDATE sys_audit_log SET created_at = ? WHERE actor_id = ?", failureWindow, windowUserID); err != nil {
 		t.Fatalf("expire login failure window: %v", err)
 	}
 	for attempt := 1; attempt <= 4; attempt++ {

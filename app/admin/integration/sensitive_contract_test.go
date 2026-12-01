@@ -3,7 +3,6 @@
 package integration_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/gogf/gf/v2/frame/g"
 )
 
 const (
@@ -191,14 +188,8 @@ func TestErrorContractAndPagination(t *testing.T) {
 	expect(t, emptyAudit, http.StatusOK, "OK")
 	assertEmptyList(t, emptyAudit)
 
-	if _, err = g.DB().Exec(context.Background(), "RENAME TABLE sys_role TO sys_role_unavailable"); err != nil {
-		t.Fatalf("force internal error: %v", err)
-	}
-	defer func() {
-		if _, err := g.DB().Exec(context.Background(), "RENAME TABLE sys_role_unavailable TO sys_role"); err != nil {
-			t.Errorf("restore sys_role: %v", err)
-		}
-	}()
+	// Hiding a table makes the next query against it fail with an internal error.
+	defer hideTable(t, "sys_role")()
 	res = admin.do(t, "GET", "/api/v1/roles", nil)
 	expect(t, res, http.StatusInternalServerError, "SYSTEM_INTERNAL_ERROR")
 }

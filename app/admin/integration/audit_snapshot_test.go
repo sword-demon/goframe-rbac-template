@@ -102,10 +102,8 @@ func insertAuditFixture(t *testing.T, action string, deptID int64, ageDays int) 
 		t.Fatalf("insert audit snapshot: %v", err)
 	}
 	if ageDays > 0 {
-		if _, err = g.DB().Exec(ctx,
-			"UPDATE sys_audit_log SET created_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? DAY) WHERE id = ?",
-			ageDays, logID,
-		); err != nil {
+		aged := nowUTC().AddDate(0, 0, -ageDays)
+		if _, err = g.DB().Exec(ctx, "UPDATE sys_audit_log SET created_at = ? WHERE id = ?", aged, logID); err != nil {
 			t.Fatalf("age audit log: %v", err)
 		}
 	}
