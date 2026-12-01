@@ -46,9 +46,13 @@ docker run -d --name goframe-rbac-mysql \
   -p 3307:3306 mysql:8.0
 # apply every migration, not just 000001 — the seed needs sys_config,
 # sys_region and the other v1.1 tables
-docker run --rm --network host -v "$PWD/app/admin/manifest/sql/mysql:/migrations:ro" \
+# host.docker.internal, not 127.0.0.1: inside the migrate container the loopback
+# interface is the container itself, and --network host is not available on
+# Docker Desktop for macOS/Windows
+docker run --rm --add-host=host.docker.internal:host-gateway \
+  -v "$PWD/app/admin/manifest/sql/mysql:/migrations:ro" \
   migrate/migrate:v4.17.0 -path=/migrations \
-  -database "mysql://root:root@tcp(127.0.0.1:3307)/goframe_rbac?loc=UTC&parseTime=true" up
+  -database "mysql://root:root@tcp(host.docker.internal:3307)/goframe_rbac?loc=UTC&parseTime=true" up
 
 cd app/admin
 ADMIN_INITIAL_PASSWORD='replace-with-strong-password' go run ./cmd/seed
