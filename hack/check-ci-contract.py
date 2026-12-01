@@ -26,6 +26,9 @@ COVERAGE = ROOT / "hack/test-coverage.sh"
 COVERAGE_GATE = ROOT / "hack/check-coverage.sh"
 COMPOSE = ROOT / "docker-compose.yml"
 COMPOSE_POSTGRES = ROOT / "docker-compose.postgres.yml"
+DOCKERIGNORE = ROOT / ".dockerignore"
+DOCKERFILE = ROOT / "app/admin/Dockerfile"
+DEFAULT_CONFIG = "manifest/config/config.default.yaml"
 
 DIALECTS = ("mysql", "postgres")
 
@@ -319,6 +322,44 @@ def main() -> int:
                     fail(f"smoke redaction must cover the GoFrame {scheme}: link spelling")
         if "REDACTED" not in body:
             fail("smoke redaction must replace secrets with a marker")
+
+    # --- build context: the local config must never reach the image ----------
+    # `manifest/config/config.yaml` is gitignored because it holds the
+    # developer's DSN and secrets. Once the image falls back to a committed
+    # default, the only thing keeping that file out of a release build is this
+    # ignore rule, so it is part of the contract rather than a convention.
+    dockerignore = strip_comments(read(DOCKERIGNORE))
+    if "**/manifest/config/config.yaml" not in dockerignore:
+        fail(
+            ".dockerignore must exclude **/manifest/config/config.yaml so a local DSN or secret cannot be baked into the image"
+        )
+    dockerfile = strip_comments(read(DOCKERFILE))
+    if DEFAULT_CONFIG not in dockerfile:
+        fail(
+            f"app/admin/Dockerfile must fall back to {DEFAULT_CONFIG} when the build context carries no config.yaml"
+        )
+    if not (ROOT / "app/admin" / DEFAULT_CONFIG).exists():
+        fail(f"app/admin/{DEFAULT_CONFIG} is missing; images would ship without a config")
+
+    # --- coverage ratchet -----------------------------------------------------
+    # Every service package needs a floor, otherwise a new package can be added
+    # with no tests and still sit inside the aggregate 70% by dilution.
+    baseline_path = ROOT / "hack/coverage-baseline.txt"
+    baseline = read(baseline_path)
+    if baseline:
+        if "internal/service/=" not in coverage_gate:
+            fail("hack/check-coverage.sh must enforce the aggregate internal/service/ gate")
+        if "coverage-baseline.txt" not in coverage_gate:
+            fail("hack/check-coverage.sh must load hack/coverage-baseline.txt")
+        for package_dir in sorted((ROOT / "app/admin/internal/service").iterdir()):
+            if not package_dir.is_dir():
+                continue
+            sources = list(package_dir.glob("*.go"))
+            if not any(not path.name.endswith("_test.go") for path in sources):
+                continue
+            prefix = f"internal/service/{package_dir.name}/="
+            if prefix not in baseline:
+                fail(f"hack/coverage-baseline.txt must set a floor for {package_dir.name} ({prefix}…)")
 
     if failures:
         for message in failures:
