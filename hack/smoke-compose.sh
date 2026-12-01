@@ -1,10 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Compose delivery smoke test. `SMOKE_DB` selects the database the stack runs
+# on: `mysql` (default, plain docker-compose.yml) or `postgres` (the same base
+# plus the docker-compose.postgres.yml overlay). Every assertion below runs on
+# both dialects.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+db="${SMOKE_DB:-mysql}"
+case "$db" in
+  mysql | postgres) ;;
+  *)
+    echo "SMOKE_DB must be 'mysql' or 'postgres' (got '$db')" >&2
+    exit 2
+    ;;
+esac
+
 project="${SMOKE_PROJECT:-goframe-rbac-smoke}"
+if [[ "$db" == "postgres" && -z "${SMOKE_PROJECT:-}" ]]; then
+  project="goframe-rbac-smoke-pg"
+fi
 password="${ADMIN_INITIAL_PASSWORD:-}"
 if [[ -z "$password" ]]; then
   password="smoke-$(date +%s)-$$"
@@ -12,12 +28,21 @@ fi
 port="${SMOKE_HTTP_PORT:-18080}"
 api_port="${SMOKE_API_PORT:-18000}"
 compose=(docker compose -p "$project" -f docker-compose.yml)
+if [[ "$db" == "postgres" ]]; then
+  compose+=(-f docker-compose.postgres.yml)
+fi
 log_dir="${SMOKE_LOG_DIR:-}"
 
 redact() {
+  # Covers every spelling the stack can print: migrate CLI URLs
+  # (`postgres://user:pass@`, `mysql://user:pass@`), GoFrame links
+  # (`DATABASE_DSN=pgsql:user:pass@` and its JSON-quoted form), the libpq
+  # source string the pgsql driver echoes on connection errors
+  # (`password='...'`), and access tokens.
   sed -E \
-    -e 's#(mysql://[^:]+:)[^@]+@#\1<REDACTED>@#g' \
-    -e 's#(DATABASE_DSN=mysql:[^:]+:)[^@]+@#\1<REDACTED>@#g' \
+    -e 's#((postgresql|postgres|mysql)://[^:/@]+:)[^@]+@#\1<REDACTED>@#g' \
+    -e 's#((mysql|pgsql):[^:@[:space:]"]+:)[^@[:space:]"]+@#\1<REDACTED>@#g' \
+    -e "s#(password=)('[^']*'|[^[:space:]]+)#\\1<REDACTED>#gI" \
     -e 's#("accessToken"[[:space:]]*:[[:space:]]*")[^"]*"#\1<REDACTED>"#g'
 }
 
@@ -47,9 +72,61 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 export ADMIN_INITIAL_PASSWORD="$password"
-export MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-smoke-root}"
 export SMOKE_HTTP_PORT="$port"
 export SMOKE_API_PORT="$api_port"
+
+# Per-dialect wiring: the migrate URL used by the explicit rollback run, plus
+# the password variable the database service reads.
+case "$db" in
+  mysql)
+    export MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-smoke-root}"
+    migrate_url="mysql://root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true"
+    ;;
+  postgres)
+    export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-smoke-root}"
+    migrate_url="postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/goframe_rbac?sslmode=disable"
+    ;;
+esac
+
+# row_counts prints "admin super_admin casbin_policy" counts separated by single
+# spaces, so one assertion covers both dialects.
+row_counts() {
+  local out
+  case "$db" in
+    mysql)
+      out="$("${compose[@]}" exec -T mysql sh -c \
+        'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" goframe_rbac -N -e "SELECT (SELECT COUNT(*) FROM sys_user WHERE username=\"admin\" AND deleted_at=0), (SELECT COUNT(*) FROM sys_role WHERE code=\"super_admin\" AND deleted_at=0), (SELECT COUNT(*) FROM casbin_rule WHERE ptype=\"g\" AND v1=\"super_admin\");"' \
+        2>/dev/null | tr -d '\r' | tr '\t' ' ')"
+      ;;
+    postgres)
+      out="$("${compose[@]}" exec -T postgres \
+        psql -U postgres -d goframe_rbac -tA -F ' ' -c \
+        "SELECT (SELECT COUNT(*) FROM sys_user WHERE username = 'admin' AND deleted_at = 0), (SELECT COUNT(*) FROM sys_role WHERE code = 'super_admin' AND deleted_at = 0), (SELECT COUNT(*) FROM casbin_rule WHERE ptype = 'g' AND v1 = 'super_admin');" \
+        2>/dev/null | tr -d '\r')"
+      ;;
+  esac
+  printf '%s' "$out" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//'
+}
+
+# table_count prints the number of application tables left behind after
+# `migrate down -all`; only the migration bookkeeping table may survive.
+table_count() {
+  local out
+  case "$db" in
+    mysql)
+      out="$("${compose[@]}" exec -T mysql sh -c \
+        'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" goframe_rbac -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=\"goframe_rbac\";"' \
+        2>/dev/null | tr -d '\r')"
+      ;;
+    postgres)
+      out="$("${compose[@]}" exec -T postgres \
+        psql -U postgres -d goframe_rbac -tA -c \
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';" \
+        2>/dev/null | tr -d '\r')"
+      ;;
+  esac
+  printf '%s' "$out" | tr -d '[:space:]'
+}
 
 api() {
   curl -sS --max-time 10 "http://127.0.0.1:${port}${1}"
@@ -60,10 +137,12 @@ direct() {
 }
 
 fail() {
-  echo "smoke failure: $1" >&2
+  echo "smoke failure [$db]: $1" >&2
   dump_logs
   exit 1
 }
+
+echo "smoke target: ${db} (project ${project})" >&2
 
 echo "building images" >&2
 "${compose[@]}" build >&2
@@ -127,20 +206,16 @@ echo "re-running migrate and seed for idempotency" >&2
 "${compose[@]}" run --rm migrate >/dev/null || fail "migrate re-run failed"
 "${compose[@]}" run --rm seed >/dev/null || fail "seed re-run failed"
 
-counts="$("${compose[@]}" exec -T mysql sh -c \
-  'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" goframe_rbac -N -e "SELECT (SELECT COUNT(*) FROM sys_user WHERE username=\"admin\" AND deleted_at=0), (SELECT COUNT(*) FROM sys_role WHERE code=\"super_admin\" AND deleted_at=0), (SELECT COUNT(*) FROM casbin_rule WHERE ptype=\"g\" AND v1=\"super_admin\");"' \
-  2>/dev/null | tr -d '\r')"
-[[ "$counts" == "1	1	1" ]] || fail "unexpected row counts after re-seed: $counts"
+counts="$(row_counts)"
+[[ "$counts" == "1 1 1" ]] || fail "unexpected row counts after re-seed: ${counts:-<empty>}"
 
 echo "verifying migration rollback and re-apply" >&2
 "${compose[@]}" run --rm migrate -path=/migrations \
-  -database "mysql://root:${MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true" \
+  -database "$migrate_url" \
   down -all >/dev/null || fail "migrate down failed"
-table_count="$("${compose[@]}" exec -T mysql sh -c \
-  'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" goframe_rbac -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=\"goframe_rbac\";"' \
-  2>/dev/null | tr -d '\r')"
-[[ "$table_count" == "1" ]] || fail "migrate down left $table_count tables (expected only schema_migrations)"
+tables="$(table_count)"
+[[ "$tables" == "1" ]] || fail "migrate down left $tables tables (expected only schema_migrations)"
 "${compose[@]}" run --rm migrate >/dev/null || fail "migrate up after down failed"
 "${compose[@]}" run --rm seed >/dev/null || fail "seed after rollback failed"
 
-echo "smoke ok: nginx, health, readiness, swagger/openapi disabled, admin login, migrate up/down, seed idempotent" >&2
+echo "smoke ok [${db}]: nginx, health, readiness, swagger/openapi disabled, admin login, migrate up/down, seed idempotent" >&2
