@@ -1,0 +1,54 @@
+# PostgreSQL 17 overlay for the Compose stack. Layer it on top of the MySQL base
+# so the api/nginx definitions stay in exactly one place:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
+#
+# Only the database-facing wiring changes: the postgres service replaces mysql,
+# migrate points at the postgres migration directory and the seed/api services
+# switch their DSN scheme. The order stays migrate -> seed -> api.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-root}
+      POSTGRES_DB: goframe_rbac
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h 127.0.0.1 keeps the probe on TCP: during initdb the image runs a
+      # temporary server on the Unix socket only, so a socket probe would report
+      # ready before the real server accepts connections.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d goframe_rbac"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  mysql:
+    # Parked in an inactive profile so the merged project runs PostgreSQL only.
+    # The MySQL service definition itself is left untouched in the base file.
+    profiles: ["mysql"]
+
+  migrate:
+    volumes:
+      - ./app/admin/manifest/sql/postgres:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://postgres:${POSTGRES_PASSWORD:-root}@postgres:5432/goframe_rbac?sslmode=disable"
+      - "up"
+    # depends_on merges by key, so the base mysql dependency has to be replaced
+    # rather than extended; !override drops it (Compose >= 2.24.4).
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+
+  seed:
+    environment:
+      DATABASE_DSN: "pgsql:postgres:${POSTGRES_PASSWORD:-root}@tcp(postgres:5432)/goframe_rbac?sslmode=disable"
+
+  api:
+    environment:
+      DATABASE_DSN: "pgsql:postgres:${POSTGRES_PASSWORD:-root}@tcp(postgres:5432)/goframe_rbac?sslmode=disable"
+
+volumes:
+  pg-data:

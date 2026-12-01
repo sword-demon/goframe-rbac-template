@@ -1,0 +1,33 @@
+# Default configuration baked into the container image.
+#
+# `manifest/config/config.yaml` is gitignored because it holds local DSNs and
+# secrets, so a clean checkout has no configuration file at all. The Dockerfile
+# copies this file to `manifest/config/config.yaml` when the build context does
+# not already provide one, which keeps the image self-contained: without it
+# GoFrame falls back to `server.address: ":0"` and the API listens on a random
+# port, so the published `8000` mapping and the healthcheck can never match.
+#
+# Deployments override the values that matter through environment variables
+# (`DATABASE_DSN`, `ADMIN_INITIAL_PASSWORD`, `SECURITY_COOKIE_SECURE`,
+# `ENABLE_SWAGGER`); nothing secret belongs in this file.
+server:
+  address:     ":8000"
+  openapiPath: "/api.json"
+  swaggerPath: "/swagger"
+
+logger:
+  level : "all"
+  stdout: true
+
+database:
+  default:
+    # Local development example only: the MySQL container started by the
+    # README quick start. Compose and every deployment set `DATABASE_DSN`
+    # instead, which wins over this link.
+    link: "mysql:root:root@tcp(127.0.0.1:3307)/goframe_rbac?loc=UTC&parseTime=true"
+
+# The refresh cookie is Secure by default, except for requests that target the
+# local machine (localhost/loopback), where development runs over plain HTTP.
+# Set security.cookieSecure or SECURITY_COOKIE_SECURE only to override that;
+# pinning `cookieSecure: false` here would silently downgrade every deployment.
+security: {}
