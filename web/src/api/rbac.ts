@@ -7,6 +7,7 @@ import type {
   DictTypeItem,
   JobItem,
   JobRunItem,
+  JobTriggerResult,
   PermissionNode,
   PostItem,
   PublicConfigItem,
@@ -141,6 +142,10 @@ export const jobApi = {
   },
   run(id: number) {
     return http.get<never, { run: JobRunItem }>(`/jobs/runs/${id}`)
+  },
+  /** Queues one execution right away; the scheduler claims it (ADR-0023). */
+  trigger(id: number) {
+    return http.post<never, JobTriggerResult>(`/jobs/${id}/run`, {})
   },
 }
 

@@ -213,6 +213,14 @@ export interface JobRunItem {
   resultSummary: string
 }
 
+/** What a manual trigger answers: the queued record and an optional explanation. */
+export interface JobTriggerResult {
+  /** The execution the trigger queued; poll `/jobs/runs/{id}` for its outcome. */
+  run: JobRunItem
+  /** Set when the job is disabled, i.e. this run was asked for explicitly. */
+  note: string
+}
+
 export interface AuditItem {
   id: number
   actorId: number
