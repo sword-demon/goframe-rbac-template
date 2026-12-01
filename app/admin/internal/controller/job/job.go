@@ -14,9 +14,13 @@ import (
 	jobService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/job"
 )
 
-// permissionCode guards every endpoint of this surface: tickets 04 and 05 add the
-// write paths with their own codes (job:update, job:run).
+// permissionCode guards the read endpoints of this surface: tickets 04 and 05 add
+// the write paths with their own codes (job:update, job:run).
 const permissionCode = "job:list"
+
+// updatePermissionCode guards the schedule editor and its cron preview. Both live
+// under it because the preview exists only to fill the editor.
+const updatePermissionCode = "job:update"
 
 // timestampLayout is how a time reaches the UI. It is the layout every other list
 // in this admin uses, and it is always UTC, which is also how cron is evaluated.
@@ -38,23 +42,61 @@ func (c *ControllerV1) List(ctx context.Context, req *v1.ListReq) (*v1.ListRes, 
 	}
 	items := make([]v1.JobItem, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, v1.JobItem{
-			Id:             row.Job.Id,
-			Code:           row.Job.Code,
-			Name:           row.Job.Name,
-			CronExpr:       row.Job.CronExpr,
-			Enabled:        row.Job.Enabled == 1,
-			TimeoutSeconds: row.Job.TimeoutSeconds,
-			OverlapPolicy:  row.Job.OverlapPolicy,
-			Orphaned:       row.Job.Orphaned == 1,
-			LastRunAt:      formatTime(row.Job.LastRunAt),
-			LastStatus:     row.Job.LastStatus,
-			LastDurationMs: row.Job.LastDurationMs,
-			NextRuns:       formatNextRuns(row.NextRuns),
-			Remark:         row.Job.Remark,
-		})
+		items = append(items, toJobItem(row))
 	}
 	return &v1.ListRes{Total: total, List: items}, nil
+}
+
+// Update saves the scheduling configuration of one task and answers with the row
+// as the list would describe it, refreshed preview included.
+func (c *ControllerV1) Update(ctx context.Context, req *v1.UpdateReq) (*v1.UpdateRes, error) {
+	if err := authz.Require(ctx, updatePermissionCode); err != nil {
+		return nil, err
+	}
+	view, err := container.Job.Update(ctx, req.Id, jobService.UpdateInput{
+		CronExpr:       req.CronExpr,
+		Enabled:        req.Enabled,
+		TimeoutSeconds: req.TimeoutSeconds,
+		OverlapPolicy:  req.OverlapPolicy,
+		Remark:         req.Remark,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &v1.UpdateRes{Job: toJobItem(*view)}, nil
+}
+
+// Preview answers the next three triggers of an expression the operator has not
+// saved yet.
+func (c *ControllerV1) Preview(ctx context.Context, req *v1.PreviewReq) (*v1.PreviewRes, error) {
+	if err := authz.Require(ctx, updatePermissionCode); err != nil {
+		return nil, err
+	}
+	runs, err := container.Job.Preview(ctx, req.Cron)
+	if err != nil {
+		return nil, err
+	}
+	return &v1.PreviewRes{NextRuns: formatNextRuns(runs)}, nil
+}
+
+// toJobItem renders one service view as the list item both the list and the update
+// response use, so the two payloads cannot drift apart.
+func toJobItem(row jobService.View) v1.JobItem {
+	return v1.JobItem{
+		Id:             row.Job.Id,
+		Code:           row.Job.Code,
+		Name:           row.Job.Name,
+		CronExpr:       row.Job.CronExpr,
+		Enabled:        row.Job.Enabled == 1,
+		TimeoutSeconds: row.Job.TimeoutSeconds,
+		OverlapPolicy:  row.Job.OverlapPolicy,
+		Orphaned:       row.Job.Orphaned == 1,
+		LastRunAt:      formatTime(row.Job.LastRunAt),
+		LastStatus:     row.Job.LastStatus,
+		LastDurationMs: row.Job.LastDurationMs,
+		NextRuns:       formatNextRuns(row.NextRuns),
+		Remark:         row.Job.Remark,
+	}
 }
 
 func (c *ControllerV1) RunList(ctx context.Context, req *v1.RunListReq) (*v1.RunListRes, error) {

@@ -27,6 +27,11 @@ const triggerLabels: Record<string, string> = {
   manual: '手动',
 }
 
+const overlapPolicyLabels: Record<string, string> = {
+  skip: '跳过（上次未结束则跳过本次）',
+  allow: '允许并发',
+}
+
 /** Human label for a run status; unknown values pass through. */
 export function jobStatusLabel(status: string): string {
   return statusLabels[status] ?? status
@@ -40,6 +45,11 @@ export function jobStatusTagType(status: string): TagType {
 /** Human label for how a run was triggered; unknown values pass through. */
 export function triggerTypeLabel(triggerType: string): string {
   return triggerLabels[triggerType] ?? triggerType
+}
+
+/** Human label for an overlap policy; an unknown value passes through. */
+export function overlapPolicyLabel(policy: string): string {
+  return overlapPolicyLabels[policy] ?? policy
 }
 
 /** Renders a duration in the unit an operator reads fastest. */

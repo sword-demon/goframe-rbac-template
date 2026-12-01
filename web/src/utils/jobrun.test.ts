@@ -3,6 +3,7 @@ import {
   formatDuration,
   jobStatusLabel,
   jobStatusTagType,
+  overlapPolicyLabel,
   triggerTypeLabel,
 } from './jobrun'
 
@@ -37,6 +38,12 @@ describe('job run presentation', () => {
     expect(triggerTypeLabel('schedule')).toBe('定时')
     expect(triggerTypeLabel('manual')).toBe('手动')
     expect(triggerTypeLabel('unknown')).toBe('unknown')
+  })
+
+  it('labels both overlap policies and passes an unknown one through', () => {
+    expect(overlapPolicyLabel('skip')).toContain('跳过')
+    expect(overlapPolicyLabel('allow')).toBe('允许并发')
+    expect(overlapPolicyLabel('explode')).toBe('explode')
   })
 
   it('switches duration units at one second', () => {
