@@ -35,19 +35,22 @@ log_dir="${SMOKE_LOG_DIR:-}"
 
 redact() {
   # Covers every spelling the stack can print: migrate CLI URLs
-  # (`postgres://user:pass@`, `mysql://user:pass@`), GoFrame links
-  # (`DATABASE_DSN=pgsql:user:pass@` and its JSON-quoted form), the libpq
-  # source string the pgsql driver echoes on connection errors
-  # (`password='...'`), and access tokens.
+  # (`postgres://user:pass@`, `postgresql://user:pass@`, `mysql://user:pass@`),
+  # GoFrame links in all four scheme spellings the application's dialect
+  # detection accepts (`DATABASE_DSN=pgsql:user:pass@`, `postgres:`,
+  # `postgresql:` and their JSON-quoted form), the libpq source string the
+  # pgsql driver echoes on connection errors (`password='...'`), and access
+  # tokens.
   sed -E \
     -e 's#((postgresql|postgres|mysql)://[^:/@]+:)[^@]+@#\1<REDACTED>@#g' \
-    -e 's#((mysql|pgsql):[^:@[:space:]"]+:)[^@[:space:]"]+@#\1<REDACTED>@#g' \
+    -e 's#((mysql|pgsql|postgres|postgresql):[^:@[:space:]"]+:)[^@[:space:]"]+@#\1<REDACTED>@#g' \
     -e "s#(password=)('[^']*'|[^[:space:]]+)#\\1<REDACTED>#gI" \
     -e 's#("accessToken"[[:space:]]*:[[:space:]]*")[^"]*"#\1<REDACTED>"#g'
 }
 
 dump_logs() {
-  "${compose[@]}" ps >&2 || true
+  # `ps` prints the migrate COMMAND column, which carries the full database URL.
+  "${compose[@]}" ps 2>&1 | redact >&2 || true
   echo "--- compose logs (tail, redacted) ---" >&2
   "${compose[@]}" logs --no-color --tail=200 2>&1 | redact >&2 || true
 }
@@ -55,7 +58,7 @@ dump_logs() {
 cleanup() {
   if [[ -n "$log_dir" ]]; then
     mkdir -p "$log_dir"
-    "${compose[@]}" ps >"$log_dir/compose-ps.txt" 2>&1 || true
+    "${compose[@]}" ps 2>&1 | redact >"$log_dir/compose-ps.txt" || true
     "${compose[@]}" logs --no-color 2>&1 | redact >"$log_dir/compose.log" || true
   fi
   "${compose[@]}" down -v >/dev/null 2>&1 || true

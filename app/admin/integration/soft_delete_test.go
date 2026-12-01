@@ -21,10 +21,10 @@ func TestSoftDeleteSchemaUsesIntegerSentinel(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.table, func(t *testing.T) {
-			if columns := deletedAtSentinelColumns(t, tc.table); columns != 1 {
+			if columns := testDB.deletedAtSentinelColumns(t, tc.table); columns != 1 {
 				t.Fatalf("%s.deleted_at must be BIGINT NOT NULL DEFAULT 0, matches = %d", tc.table, columns)
 			}
-			if indexes := uniqueIndexOnColumns(t, tc.table, tc.uniqueColumn); indexes != 1 {
+			if indexes := testDB.uniqueIndexOnColumns(t, tc.table, tc.uniqueColumn); indexes != 1 {
 				t.Fatalf("%s must have one unique index on (%s, deleted_at), matches = %d", tc.table, tc.uniqueColumn, indexes)
 			}
 		})
