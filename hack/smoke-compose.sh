@@ -273,32 +273,41 @@ else:
 ' 2>/dev/null || true)"
 [[ -n "$job_id" ]] || fail "no schedulable job was registered"
 
-trigger_body="$(curl -sS --max-time 10 -X POST -H "Authorization: Bearer ${token}" \
-  "http://127.0.0.1:${port}/api/v1/jobs/${job_id}/run")"
-run_id="$(printf '%s' "$trigger_body" | python3 -c '
+# The first job in the list is the heartbeat, which is also scheduled every
+# minute. A manual trigger can land while the scheduled execution is still
+# running, in which case the overlap policy records `skipped` — a legitimate
+# outcome, not a smoke failure. Retry until a trigger gets a clear window.
+run_id=""
+run_status=""
+for _ in $(seq 1 3); do
+  trigger_body="$(curl -sS --max-time 10 -X POST -H "Authorization: Bearer ${token}" \
+    "http://127.0.0.1:${port}/api/v1/jobs/${job_id}/run")"
+  run_id="$(printf '%s' "$trigger_body" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
 if payload.get("code") != "OK":
     raise SystemExit(1)
 print(payload["data"]["run"]["id"])
 ' 2>/dev/null || true)"
-[[ -n "$run_id" ]] || fail "manual run trigger failed (response body withheld)"
+  [[ -n "$run_id" ]] || fail "manual run trigger failed (response body withheld)"
 
-run_status=""
-for _ in $(seq 1 30); do
-  run_body="$(curl -sS --max-time 10 -H "Authorization: Bearer ${token}" \
-    "http://127.0.0.1:${port}/api/v1/jobs/runs/${run_id}" 2>/dev/null || true)"
-  run_status="$(printf '%s' "$run_body" | python3 -c '
+  run_status=""
+  for _ in $(seq 1 30); do
+    run_body="$(curl -sS --max-time 10 -H "Authorization: Bearer ${token}" \
+      "http://127.0.0.1:${port}/api/v1/jobs/runs/${run_id}" 2>/dev/null || true)"
+    run_status="$(printf '%s' "$run_body" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
 if payload.get("code") != "OK":
     raise SystemExit(1)
 print(payload["data"]["run"]["status"])
 ' 2>/dev/null || true)"
-  case "$run_status" in
-    success | failure | timeout | skipped) break ;;
-  esac
-  sleep 1
+    case "$run_status" in
+      success | failure | timeout | skipped) break ;;
+    esac
+    sleep 1
+  done
+  [[ "$run_status" == "skipped" ]] || break
 done
 [[ "$run_status" == "success" ]] || fail "run ${run_id} ended as ${run_status:-<empty>} (expected success)"
 
