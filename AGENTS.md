@@ -4,7 +4,7 @@ GoFrame v2 mono-repo template; three apps share module `github.com/sword-demon/g
 
 ## Project Structure & Module Organization
 
-- `app/admin/` — primary RBAC API, `:8000`; `app/job/` — the scheduler process that runs registered tasks and records executions, probes on `:8100`; `app/svc-template/` is a scaffold.
+- `app/admin/` — primary RBAC API, `:8000` (entrypoint `app/admin`; the seed binary lives at `app/admin/cmd/seed`); `app/job/` — the scheduler process that runs registered tasks and records executions, probes on `:8100` (entrypoint `app/job`); `app/svc-template/` is a scaffold.
 - Each app: `api/<module>/v1/` for payloads, `internal/cmd/` for entrypoints, `internal/controller/` for handlers, `internal/service/` for business logic, and generated `dao`/`model` code.
 - `hack/` holds shared Make includes; `docs/` holds ADRs, roadmap, deployment, migration, and testing docs.
 - API/error conventions: `docs/api-conventions.md`.
@@ -14,10 +14,10 @@ GoFrame v2 mono-repo template; three apps share module `github.com/sword-demon/g
 Run commands from the app directory, e.g. `cd app/admin`:
 
 - `make build` — build with `gf build`; installs `gf` if missing.
-- `go run .` — start locally.
+- `go run .` — start locally. The three entrypoints: `cd app/admin && go run .` (API), `cd app/job && go run .` (scheduler), `cd app/admin && ADMIN_INITIAL_PASSWORD=... go run ./cmd/seed` (seed).
 - `make ctrl` / `make dao` / `make service` / `make enums` — regenerate code.
 - `golang-migrate -path app/admin/manifest/sql/mysql -database "mysql://user:pass@tcp(host:3306)/db" up` — apply schema migrations (PostgreSQL: `manifest/sql/postgres` with a `postgres://` URL). Note the migrate CLI wants a `mysql://`/`postgres://` URL, while the **application** uses a GoFrame link (`mysql:`/`pgsql:` + `tcp(host:port)`); do not mix the two spellings.
-- `make test-integration` / `make test-integration-pg` — the same HTTP integration suite against MySQL 8 / PostgreSQL 17 (starts a throwaway container unless `TEST_DATABASE_DSN` is set).
+- `make test-integration` / `make test-integration-pg` — the same integration suite against MySQL 8 / PostgreSQL 17 (starts a throwaway container unless `TEST_DATABASE_DSN` is set); run from `app/admin` for the HTTP suite and from `app/job` for the scheduler suite.
 - `go build ./...`, `go test ./...`, `go vet ./...` — build, test, and vet from the root.
 
 ## Coding Style & Naming Conventions

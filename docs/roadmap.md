@@ -32,14 +32,16 @@
 - 不提供 MySQL→PostgreSQL 数据迁移；PG 面向新建或空库（ADR-0020）
 - 验收证据见 [testing.md](testing.md) 的 v1.2 小节
 
-## v1.3: 定时任务调度（规划中）
+## v1.3: 定时任务调度（已交付）
 
-- 独立 `app/job` 进程负责调度与执行，admin 只提供管理面（ADR-0021）
-- 任务只来自代码注册表，数据库保存调度配置与执行记录（ADR-0022）
-- 执行记录即队列：`FOR UPDATE SKIP LOCKED` 认领并持租约，默认禁止重叠（ADR-0023）
+- 独立 `app/job` 进程负责调度与执行，admin 只提供管理面（[ADR-0021](adr/0021-scheduler-runs-in-a-dedicated-job-process.md)）
+- 任务只来自代码注册表，数据库保存调度配置与执行记录（[ADR-0022](adr/0022-tasks-come-from-a-code-registry.md)）
+- 执行记录即队列：`FOR UPDATE SKIP LOCKED` 认领并持租约，默认禁止重叠（[ADR-0023](adr/0023-runs-queue-through-sys-job-run.md)）
 - 权限码 `job:list` / `job:update` / `job:run`；配置变更与手动触发写审计
 - 前端「系统监控 → 任务调度」页与执行记录页
-- 规格：[`.scratch/rbac-v1.3/spec.md`](../.scratch/rbac-v1.3/spec.md)（草稿待评审）
+- 调度进程可独立部署：镜像、Compose 服务、kustomize Deployment，健康检查走 `/readyz`
+- 规格：[`.scratch/rbac-v1.3/spec.md`](../.scratch/rbac-v1.3/spec.md)（已解决）
+- 验收证据见 [testing.md](testing.md) 的 v1.3 小节
 
 ## Next
 

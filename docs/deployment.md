@@ -2,11 +2,12 @@
 
 ## Compose 基线
 
-- 服务：`mysql:8.0`（默认）、一次性 `migrate`、一次性 `seed`、`api`、`nginx`；PostgreSQL 17 通过 `docker-compose.postgres.yml` overlay 提供，复用同一套 `api`/`nginx` 定义。
+- 服务：`mysql:8.0`（默认）、一次性 `migrate`、一次性 `seed`、`api`、`job`、`nginx`；PostgreSQL 17 通过 `docker-compose.postgres.yml` overlay 提供，复用同一套 `api`/`job`/`nginx` 定义。
 - nginx 托管 SPA 并反向代理 `/api`；数据库使用持久卷（MySQL `mysql-data`、PostgreSQL `pg-data`）；API、nginx 与数据库均配置健康检查。
 - 配置通过环境变量覆盖 `config.yaml` 默认值；密钥只走环境变量，不写入镜像或仓库。
 - 关键环境变量：`DATABASE_DSN`、`ADMIN_INITIAL_PASSWORD`、`SECURITY_COOKIE_SECURE`、`ENABLE_SWAGGER`。
 - 刷新 Cookie 的 `Secure` 默认按 Host 判定：请求目标是 `localhost`/回环地址时为 `false`（本地 HTTP 开发），其余地址为 `true`；`SECURITY_COOKIE_SECURE`（环境变量，优先）或 `security.cookieSecure`（配置）一旦显式设置即覆盖该默认，非法取值回退到 Host 判定。因此经域名或内网 IP 走纯 HTTP 的部署必须显式设置 `SECURITY_COOKIE_SECURE=false`，否则浏览器不会保存刷新 Cookie。
+- 启动顺序：`migrate -> seed -> (api 与 job 并行)`。`api` 与 `job` 互不依赖，都只依赖一个已迁移、已种子的库；`job` 服务与 `api` 一样带健康检查（见下节）。
 
 ## 镜像内的配置回退
 
@@ -21,6 +22,22 @@
 - 切换数据库只改 `DATABASE_DSN` 的 scheme：同一个镜像既服务 MySQL 客户也服务 PostgreSQL 客户，不需要第二套镜像或 Compose 文件。
 - TLS：本地与 Compose 用 `sslmode=disable`；生产按托管 PG 要求设置 `require` 或 `verify-full`。会话时区由应用在 DSN 上固定为 UTC（`timezone=UTC`）。
 - 冒烟：`SMOKE_DB=postgres bash hack/smoke-compose.sh`（默认 `SMOKE_DB=mysql`）。
+
+## 调度进程（v1.3）
+
+- **部署形态**：`app/job` 是与 `api` 平级的独立进程（ADR-0021），可以单副本也可以多副本。多副本安全：同一条 `queued` 记录只会被一个实例用 `FOR UPDATE SKIP LOCKED` 认领（ADR-0023），因此扩副本只会提高吞吐，不会重复执行。
+- **产物**：`app/job/Dockerfile` 从仓库根构建静态二进制（与 admin 镜像同构），运行阶段携带 `app/job/manifest`；构建上下文没有 `manifest/config/config.yaml` 时回退到提交在仓库里的 `config.default.yaml`。Compose 的 `job` 服务用它构建；kustomize base 提供 `goframe-rbac-job` Deployment 与 Service。也可以直接 `cd app/job && go build -o job .` 得到二进制。
+- **所需配置**：只有数据库连接和探针地址两项是部署相关的。
+  - `DATABASE_DSN`（环境变量，优先于 `config.default.yaml` 的本地 link）：与 `api`/`seed` 用同一个 DSN，`mysql:`/`pgsql:` scheme 选择方言。
+  - `JOB_HTTP_ADDRESS`（环境变量，优先）或 `scheduler.address`（配置，默认 `:8100`）：探针监听地址。
+  - 进程以 UTC 运行（`main.go` 固定 `time.Local = time.UTC`），库中 5 段 cron 按 UTC 求值，时间列统一 UTC。
+- **暴露端口**：`8100`。Compose 映射为 `SMOKE_JOB_PORT`（默认 `18100`），kustomize 的 Service 暴露 `8100`。该端口只服务探针，不承载业务 API，不需要对外网开放，只需让编排器的健康检查能访问。
+- **健康检查语义**：
+  - `/healthz`（存活）：进程活着并能响应就返回 200。数据库不可用不会让它失败——一个连不上库的调度进程仍然是活着的，重启它并不能修好数据库。
+  - `/readyz`（就绪）：数据库可 ping **且** 调度循环在 30 秒内跑过一轮才返回 200，否则 503 并在响应体与日志里写明原因（`database is unreachable` / `scheduler loop has not run recently`）。
+  - **健康检查该用 `/readyz`**：Compose 的 `healthcheck` 与 kustomize 的 `readinessProbe` 都调用它，`livenessProbe` 用 `/healthz`。这样编排器会把「连不上库」或「调度循环卡住」的实例摘出，而不是让它保持绿色。
+- **日志**：`logger.stdout: true`，进程日志写 stdout，由容器运行时收集（`docker logs` / Compose 日志 / k8s 日志），与 `api` 一致。执行结果不靠翻日志——每次执行都落在 `sys_job_run`，管理后台「系统监控 → 任务调度 → 执行记录」可按任务、状态、时间筛选，`error_message` 与 `result_summary` 保留失败原因。`/readyz` 失败时也会在日志里说明原因。
+- **执行记录保留期**：内置任务 `system.job_runs.cleanup` 每天 03:00 UTC 清理**终态**记录（`success`/`failure`/`skipped`/`timeout`），`queued`/`running` 属于进行中的工作项，永不清理。保留窗口取自系统参数 `job.retentionDays`，默认 30 天（`app/job/internal/consts` 的 `DefaultRetentionDays`）。该参数**默认不写入种子**，缺失、为空或非正整数时调度进程回退到 30 天而不是清空。修改方法：在管理后台「系统参数」新建或修改 `job.retentionDays`（参数类型 `int`，值即天数），下一轮清理任务即读取新值，无需重启；job 进程只读该参数，写入由 admin 负责。
 
 ## 备份与恢复
 

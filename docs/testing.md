@@ -3,16 +3,17 @@
 ## 命令
 
 - 后端：`gofmt -l app`、`go build ./...`、`go vet ./...`、`go test ./...`（仓库根目录）。
-- 集成测试：在 `app/admin` 执行 `make test-integration`（MySQL 8）或 `make test-integration-pg`（PostgreSQL 17）。默认用 Docker 启动对应数据库的隔离容器（随机端口、临时容器，退出即删除）；需要 Docker。
+- 集成测试：在 `app/admin` 执行 `make test-integration`（MySQL 8）或 `make test-integration-pg`（PostgreSQL 17）跑 HTTP 套件；在 `app/job` 执行同样的两个目标跑调度套件。默认用 Docker 启动对应数据库的隔离容器（随机端口、临时容器，退出即删除）；需要 Docker。
 - `TEST_DATABASE_DSN` 的 scheme（`mysql:` / `pgsql:`）选择方言、驱动与迁移目录，两个 `make` 目标只是把方言传给 `hack/test-integration.sh`。环境里已有 `TEST_DATABASE_DSN` 时脚本直接复用它，不再起容器。
   复用示例：`TEST_DATABASE_DSN="mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC" make test-integration`；PostgreSQL 用 `TEST_DATABASE_DSN="pgsql:postgres:postgres@tcp(127.0.0.1:5432)/goframe_rbac?sslmode=disable" make test-integration-pg`。
 - 隔离方式按方言不同：MySQL 每次创建独立 database（`goframe_rbac_it_<纳秒>`），PostgreSQL 在 `TEST_DATABASE_DSN` 指定的库里创建独立 schema（`it_<纳秒>`）并通过 `search_path` 隔离，结束后 `DROP SCHEMA ... CASCADE`。因为 PG 只建 schema，DSN 必须指向一个**已存在**的库并允许该角色建 schema（CI 用 `postgres` 库）。`citext` 由 harness 统一安装在 `public`：库中已有该扩展时直接复用，没有时才创建（首次在空库上运行需要建扩展的权限）。运行期 `search_path` 为 `<it_schema>,<citext 所在 schema>,public`，所以复用库（例如已跑过迁移的 `goframe_rbac`）与全新库都可用，`DROP SCHEMA ... CASCADE` 也只删本次的 `it_*` schema，不会带走扩展。
 - 集成包使用 `integration` 构建标签；普通 `go test ./...` 只运行单元测试。直接执行 `go test -tags integration ./app/admin/integration -count=1` 必须提供 `TEST_DATABASE_DSN`，缺少时立即失败并提示两条 make 命令。
+- 调度集成套件在 `app/job/integration`，与 admin 套件共用 `hack/test-integration.sh` 的方言选择：同一套测试体按 `TEST_DATABASE_DSN` 的 scheme 选驱动与迁移目录，**不为某一方言 fork 测试体**。覆盖：两个调度实例并发认领同一 `queued` 记录只执行一次、`running` 期间新触发记 `skipped`、`allow` 策略并发执行、panic 记 `failure`（不含任务参数）、超时记 `timeout` 并在截止附近结束、租约过期被接管且原记录记 `failure`、迟到结果不能覆盖接管、手动触发从 `queued` 走到终态且 `operator_id` 正确、库中编辑 cron/启停后被 reconcile 立即采纳。
 - 认证回归覆盖锁定后正确密码拒绝、过期失败窗口重置、并发失败计数、跨 Origin 刷新拒绝、同源刷新允许及刷新 Cookie 安全属性。失败窗口从数据库审计记录计算，用户行锁保护计数更新与失败审计的事务提交。无 Origin 的非浏览器请求允许刷新；带 Origin 的请求须与 Host 和 HTTP/HTTPS 模式一致。代理必须保留原始 Host（包括端口）；刷新 Cookie 默认按 Host 判定 `Secure`（非 `localhost`/回环地址即启用），集成测试用 `SECURITY_COOKIE_SECURE` 显式覆盖该默认并断言 Cookie 属性。
 - 前端：在 `web` 执行 `npm ci`、`vue-tsc --noEmit`、`npm run build`、`npm run test`（Vitest）。
 - 覆盖率门禁分两层，都由 `bash hack/check-coverage.sh` 执行（`hack/test-coverage.sh` 负责合并 unit + integration profile 后调用它）：
-  - 聚合线：`internal/service` ≥70%、`internal/service/authz` ≥70%（文档化承诺）。
-  - 逐包底线：`hack/coverage-baseline.txt` 为 `internal/service` 下每个包记录一个下限（当前值 = 实测减 1 个点），防止某个包塌陷却被另一个包的增长掩盖。包变好时在同一次提交里把下限抬到新值减 1；下调需要写理由；新增包必须补一行，否则 `python3 hack/check-ci-contract.py` 失败。
+  - 聚合线：两个 app 的 `internal/service` 各 ≥70%、`internal/service/authz` ≥70%（文档化承诺）。脚本分别测量 `app/admin` 与 `app/job` 的服务层（各自单测 + 集成），四个 profile 合并后交给门禁。
+  - 逐包底线：`hack/coverage-baseline.txt` 为每个 app 的 `internal/service` 下每个包记录一个下限（当前值 = 实测减 1 个点），防止某个包塌陷却被另一个包的增长掩盖。底线前缀按 app 限定（`app/admin/...`、`app/job/...`），否则同名包会把两个 app 的代码合并进同一条底线。调度侧三条：`app/job/internal/service/config`、`app/job/internal/service/job`、`app/job/internal/service/schedule`。包变好时在同一次提交里把下限抬到新值减 1；下调需要写理由；新增包必须补一行，否则 `python3 hack/check-ci-contract.py` 失败。
   - 该脚本按当前 `TEST_DATABASE_DSN`（未设置时自起 MySQL 容器）跑一遍集成，因此两库要**各跑一次**，各自合并、各自执行门禁。CI 的 integration matrix 直接执行。
 - Compose 冒烟：`SMOKE_DB=mysql bash hack/smoke-compose.sh`（默认）与 `SMOKE_DB=postgres bash hack/smoke-compose.sh`。脚本构建镜像、起栈、验证健康与就绪、断言 Swagger 与 OpenAPI 均关闭、经 nginx 管理员登录、重复执行 `migrate`/`seed` 后管理员/`super_admin`/Casbin 策略不重复、执行一次 `migrate down -all` 再 `up`，最后 `down -v`。失败时控制台与 `SMOKE_LOG_DIR` 日志均经过密码与令牌脱敏。可用 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT`、`SMOKE_PROJECT` 覆盖端口与项目名。
 - 静态契约：`python3 hack/check-migration-parity.py`（两方言目录版本集合、up/down 成对、PG DDL 类型映射与禁用写法）与 `python3 hack/check-ci-contract.py`（CI 与冒烟脚本的密钥、脱敏、回滚与双库 matrix 契约）。
@@ -20,8 +21,19 @@
 
 ## 覆盖要求
 
-- `internal/service` 与 `internal/service/authz` 要求 70% 覆盖率，两库分别执行。
+- 两个 app 的 `internal/service` 与 `internal/service/authz` 要求 70% 覆盖率，两库分别执行。
+- 逐包底线见 `hack/coverage-baseline.txt`；调度侧三包当前底线：`config` 6%、`job` 67%、`schedule` 88%。`job` 包保留低于「测量减一」的底线以吸收集成测试波动。
 - 不设全局覆盖率门槛；关键安全路径必须有独立测试。
+
+## v1.3 调度验收证据
+
+以下结果均在本仓库实际执行得到；13 组口径逐条的命令与观察结果见 [`.scratch/rbac-v1.3/spec.md`](../.scratch/rbac-v1.3/spec.md) 的「验收口径」与票 07 的 `## Answer`。调度侧单元测试包：
+
+- `app/job/internal/task`：注册表（重复/空 code、nil handler 拒绝，默认值夹取，按 code 排序）。
+- `app/job/internal/service/schedule`：5 段 cron 校验与 6 段翻译、reconcile 增删改、重建行重新登记。
+- `app/job/internal/service/job`：重叠决策矩阵、耗时计算、保留期截断。
+- 集成（两库同跑）：`app/job/integration` 的 replica / overlap / lease / failure / manual / reconcile 场景。
+- admin 侧（走 `app/admin/integration`）：三个权限码的 403 矩阵、422 非法 cron、`job.update`/`job.run.manual` 审计、菜单与权限种子幂等。
 
 ## v1.2 双库验收证据
 
@@ -62,10 +74,11 @@
 - 前端：权限指令、动态路由、令牌刷新队列、403/404 页面。
 - 部署：Compose 启动、健康检查、管理员登录、迁移与种子幂等（两库）。
 - v1.1 基础数据：字典类型/项 CRUD、同类型默认项唯一、`value` 不可变、类型被引用时删除冲突、缓存写入后失效；参数类型校验、公开参数、内置参数不可删除；职级/岗位 CRUD、选项接口、被用户引用时删除冲突、用户任职与职级解绑；区划 3347 行/31 省、`110000→110100→110101` 父子链、非法 `parentCode` 返回空数组、写接口 404；无权限用户管理端点 403、查询与选项接口 200。
-- v1.2 双库：见上一节的 12 组证据表。
+- v1.2 双库：见 v1.2 小节的 12 组证据表。
+- v1.3 调度：见「v1.3 调度验收证据」小节的单元/集成包清单与票 07 的逐条命令。
 
 ## 当前状态
 
-- 单元测试：`mask`、令牌哈希、前端树工具、权限指令、路由守卫、动态路由安装/清理、令牌刷新队列、authz 决策与拒绝审计；`boot` 的方言判定、PG DSN UTC 归一化、区划 CSV 完整性。
-- 集成测试（两库同跑）：认证、授权、数据权限、敏感字段与 API 契约、软删除、v1.1 基础数据，以及 v1.2 的跨库断言（大小写、`detail` 往返、时间戳前进）。
+- 单元测试：`mask`、令牌哈希、前端树工具、权限指令、路由守卫、动态路由安装/清理、令牌刷新队列、authz 决策与拒绝审计；`boot` 的方言判定、PG DSN UTC 归一化、区划 CSV 完整性；调度的 `task` 注册表、`schedule` cron 翻译与 reconcile、`job` 重叠与保留期。
+- 集成测试（两库同跑）：认证、授权、数据权限、敏感字段与 API 契约、软删除、v1.1 基础数据、v1.2 的跨库断言（大小写、`detail` 往返、时间戳前进），以及 v1.3 调度的认领/重叠/租约/失败/手动触发/reconcile。
 - 已无「待补」项。原先挂起的「权限删除后立即拒绝」实际由两条既有断言共同保证：撤销角色的权限后同一会话立即 403（`TestCasbinPermissionGrantAndRevoke`）；删除仍被角色引用的权限返回 409（`TestPermissionLifecycleAndGuards`），因此可被删除的权限必然已无角色持有。
