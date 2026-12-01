@@ -12,7 +12,7 @@
 
 - `manifest/config/config.yaml` 被 `.gitignore` 忽略（含本地 DSN 与密钥），干净检出没有该文件。此时 GoFrame 会回退到 `server.address: ":0"`，API 监听随机端口，镜像对外发布的 `8000` 与健康检查都匹配不上。
 - 因此 `app/admin/Dockerfile` 在构建末尾执行：构建上下文里没有 `manifest/config/config.yaml` 时，把提交在仓库里的 `config.default.yaml` 复制成它。镜像自带一份可用默认配置，`8000` 端口与健康检查成立；部署再用环境变量覆盖真正需要变的项。
-- **风险**：`.dockerignore` 没有排除 `manifest/config/config.yaml`。若本地存在这个被 git 忽略的文件，`docker build` 会把它当作构建上下文的一部分，`COPY app/admin/manifest` 会把它打进镜像，覆盖 `config.default.yaml`，可能把本地 DSN 或密钥固化进交付物。构建对外镜像前确认该文件不存在（或临时改名），并在 CI/发布机上只做干净检出构建。
+- `.dockerignore` 排除了 `manifest/config/config.yaml`，因此本地那份被 git 忽略的配置不会进入构建上下文，镜像只会用 `config.default.yaml`——本地 DSN 或密钥不会被固化进交付物。构建上下文里若仍有该文件（例如改了 ignore 规则），Dockerfile 的 `[ ! -f ]` 判断会跳过复制，风险重新出现，`hack/check-ci-contract.py` 会断言这条 ignore 规则存在。
 
 ## PostgreSQL（v1.2）
 

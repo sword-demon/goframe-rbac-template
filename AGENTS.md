@@ -40,7 +40,7 @@ Use Conventional Commits with an app scope, e.g. `feat(admin): add user module`.
 
 ## Configuration & Security
 
-Use `manifest/config` for addresses and the DSN. MySQL 8 and PostgreSQL 17 are both supported; the `DATABASE_DSN` scheme (`mysql:`/`pgsql:`) selects the dialect and MySQL is the default. `manifest/config/config.yaml` is gitignored — the Dockerfile copies `config.default.yaml` into place only when the build context has none, so a local `config.yaml` would be baked into the image; keep it out of release builds. Use local overrides, never commit secrets, and keep `output/` and `temp/` ignored. API tokens must be stored hashed. The refresh cookie's `Secure` flag defaults to on for every non-loopback host; `SECURITY_COOKIE_SECURE` overrides it.
+Use `manifest/config` for addresses and the DSN. MySQL 8 and PostgreSQL 17 are both supported; the `DATABASE_DSN` scheme (`mysql:`/`pgsql:`) selects the dialect and MySQL is the default. `manifest/config/config.yaml` is gitignored and excluded from the Docker build context, so images always use the committed `config.default.yaml`; the Dockerfile only copies the default when no `config.yaml` is present. Use local overrides, never commit secrets, and keep `output/` and `temp/` ignored. API tokens must be stored hashed. The refresh cookie's `Secure` flag defaults to on for every non-loopback host; `SECURITY_COOKIE_SECURE` overrides it.
 
 ## Agent-Specific Instructions
 

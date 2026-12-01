@@ -7,3 +7,8 @@ node_modules
 output
 temp
 **/.DS_Store
+
+# Local config is gitignored because it holds the developer's DSN and secrets.
+# Keep it out of the build context too: the image falls back to the committed
+# manifest/config/config.default.yaml (see app/admin/Dockerfile).
+**/manifest/config/config.yaml
