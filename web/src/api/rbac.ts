@@ -7,6 +7,7 @@ import type {
   DictTypeItem,
   JobItem,
   JobRunItem,
+  JobTriggerResult,
   PermissionNode,
   PostItem,
   PublicConfigItem,
@@ -149,6 +150,10 @@ export const jobApi = {
     return http.get<never, { nextRuns: string[] }>('/jobs/preview', {
       params: { cron },
     })
+  },
+  /** Queues one execution right away; the scheduler claims it (ADR-0023). */
+  trigger(id: number) {
+    return http.post<never, JobTriggerResult>(`/jobs/${id}/run`, {})
   },
 }
 

@@ -10,7 +10,9 @@
             >
           </div>
 
-          <el-table v-loading="loading" :data="jobs" stripe>
+          <!-- row-key keeps each row's 立即执行 state attached to the task, not to
+               the position it happens to occupy after a refresh. -->
+          <el-table v-loading="loading" :data="jobs" row-key="id" stripe>
             <el-table-column prop="code" label="任务编码" min-width="200" />
             <el-table-column prop="name" label="名称" min-width="130" />
             <el-table-column label="cron" width="160">
@@ -57,8 +59,11 @@
                 <span v-else class="muted">{{ nextRunHint(row) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="110" fixed="right">
+            <!-- Both row actions live here: 立即执行 queues a run, 编辑 opens the
+                 schedule editor. Either is hidden without its own permission. -->
+            <el-table-column label="操作" width="200" fixed="right">
               <template #default="{ row }">
+                <JobRunAction :job="row" @finished="refreshAfterRun" />
                 <el-button
                   v-permission="'job:update'"
                   link
@@ -103,6 +108,7 @@ import {
   jobStatusTagType,
 } from '../../utils/jobrun'
 import JobEditDialog from './JobEditDialog.vue'
+import JobRunAction from './JobRunAction.vue'
 import JobRuns from './JobRuns.vue'
 
 const tab = ref('jobs')
@@ -123,7 +129,19 @@ function openEdit(row: JobItem) {
 }
 
 async function load() {
-  loading.value = true
+  await fetchJobs(true)
+}
+
+/**
+ * Refreshes the rows after a manual run without putting a spinner over the table:
+ * the operator may be triggering the next task while this one reports back.
+ */
+async function refreshAfterRun() {
+  await fetchJobs(false)
+}
+
+async function fetchJobs(spinner: boolean) {
+  loading.value = spinner
   try {
     const data = await jobApi.list({
       page: page.value,
