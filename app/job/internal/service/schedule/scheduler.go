@@ -1,3 +1,9 @@
+// Package schedule turns the cron expressions stored in sys_job into executor
+// entries.
+//
+// The expressions themselves are validated and translated by `utility/cron`,
+// which the admin shares to preview the next trigger times; this package only
+// decides which jobs to watch and what a tick does.
 package schedule
 
 import (
@@ -7,6 +13,7 @@ import (
 	"github.com/gogf/gf/v2/os/gcron"
 
 	"github.com/sword-demon/goframe-rbac-template/app/job/internal/consts"
+	"github.com/sword-demon/goframe-rbac-template/utility/cron"
 )
 
 // Enqueuer records a due execution. The scheduler does nothing else: the entry
@@ -40,7 +47,7 @@ func New(enqueuer Enqueuer) *Scheduler {
 func (s *Scheduler) Start(ctx context.Context, jobs []Job) int {
 	scheduled := 0
 	for _, job := range jobs {
-		pattern, err := Translate(job.CronExpr)
+		pattern, err := cron.Translate(job.CronExpr)
 		if err != nil {
 			g.Log().Warningf(ctx, "job %s: invalid cron_expr, skipping this job only: %v", job.Code, err)
 			continue
