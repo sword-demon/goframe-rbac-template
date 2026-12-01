@@ -5,6 +5,8 @@ import type {
   DeptNode,
   DictItem,
   DictTypeItem,
+  JobItem,
+  JobRunItem,
   PermissionNode,
   PostItem,
   PublicConfigItem,
@@ -122,6 +124,23 @@ export const deptApi = {
 export const auditApi = {
   list(params: Record<string, unknown>) {
     return http.get<never, PageResult<AuditItem>>('/audit-logs', { params })
+  },
+}
+
+/**
+ * The scheduler is read-only from the admin's point of view: it lists the
+ * configured tasks and their execution history. Editing and manual triggering are
+ * separate permissions (job:update, job:run) and not part of this client.
+ */
+export const jobApi = {
+  list(params: Record<string, unknown>) {
+    return http.get<never, PageResult<JobItem>>('/jobs', { params })
+  },
+  runs(params: Record<string, unknown>) {
+    return http.get<never, PageResult<JobRunItem>>('/jobs/runs', { params })
+  },
+  run(id: number) {
+    return http.get<never, { run: JobRunItem }>(`/jobs/runs/${id}`)
   },
 }
 

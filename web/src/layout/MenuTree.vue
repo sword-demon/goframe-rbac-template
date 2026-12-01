@@ -27,6 +27,7 @@ import {
   OfficeBuilding,
   Postcard,
   Setting,
+  Timer,
   Tools,
   User,
   UserFilled,
