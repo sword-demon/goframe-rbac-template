@@ -16,7 +16,8 @@ Run commands from the app directory, e.g. `cd app/admin`:
 - `make build` — build with `gf build`; installs `gf` if missing.
 - `go run .` — start locally.
 - `make ctrl` / `make dao` / `make service` / `make enums` — regenerate code.
-- `golang-migrate -path app/admin/manifest/sql/mysql -database "$DSN" up` — apply schema migrations (PostgreSQL: `manifest/sql/postgres` with a `postgres://` URL).
+- `golang-migrate -path app/admin/manifest/sql/mysql -database "mysql://user:pass@tcp(host:3306)/db" up` — apply schema migrations (PostgreSQL: `manifest/sql/postgres` with a `postgres://` URL). Note the migrate CLI wants a `mysql://`/`postgres://` URL, while the **application** uses a GoFrame link (`mysql:`/`pgsql:` + `tcp(host:port)`); do not mix the two spellings.
+- `make test-integration` / `make test-integration-pg` — the same HTTP integration suite against MySQL 8 / PostgreSQL 17 (starts a throwaway container unless `TEST_DATABASE_DSN` is set).
 - `go build ./...`, `go test ./...`, `go vet ./...` — build, test, and vet from the root.
 
 ## Coding Style & Naming Conventions
@@ -29,7 +30,7 @@ Run commands from the app directory, e.g. `cd app/admin`:
 
 ## Testing Guidelines
 
-CI runs `gofmt -l app`, `go vet ./...`, `go test ./...`, and frontend `npm run build`. Use `testing`/`gtest` beside packages; target 70% coverage for services/authz; integration tests use MySQL 8. Cover authz, data scope, masking, and token rotation.
+CI runs `gofmt -l app`, `go vet ./...`, `go test ./...`, and frontend `npm run build`. Use `testing`/`gtest` beside packages; target 70% coverage for services/authz. Integration tests are one suite run on both MySQL 8 and PostgreSQL 17 — never fork a test body per dialect; assert the same external behaviour and let the harness pick the driver from the `TEST_DATABASE_DSN` scheme. Cover authz, data scope, masking, and token rotation.
 
 Run `go build`/`go vet`/`go test` and the Docker-based `hack/test-*.sh` scripts outside the agent sandbox — it blocks `~/go/pkg/mod`, the Go build cache, and the Docker daemon. See `docs/testing.md`.
 
@@ -39,7 +40,7 @@ Use Conventional Commits with an app scope, e.g. `feat(admin): add user module`.
 
 ## Configuration & Security
 
-Use `manifest/config` for addresses and MySQL DSN. Use local overrides, never commit secrets, and keep `output/` and `temp/` ignored. API tokens must be stored hashed. The refresh cookie's `Secure` flag defaults to on for every non-loopback host; `SECURITY_COOKIE_SECURE` overrides it.
+Use `manifest/config` for addresses and the DSN. MySQL 8 and PostgreSQL 17 are both supported; the `DATABASE_DSN` scheme (`mysql:`/`pgsql:`) selects the dialect and MySQL is the default. `manifest/config/config.yaml` is gitignored — the Dockerfile copies `config.default.yaml` into place only when the build context has none, so a local `config.yaml` would be baked into the image; keep it out of release builds. Use local overrides, never commit secrets, and keep `output/` and `temp/` ignored. API tokens must be stored hashed. The refresh cookie's `Secure` flag defaults to on for every non-loopback host; `SECURITY_COOKIE_SECURE` overrides it.
 
 ## Agent-Specific Instructions
 

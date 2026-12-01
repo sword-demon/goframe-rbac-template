@@ -2,18 +2,37 @@
 
 ## Compose 基线
 
-- 服务：`mysql:8.0`（默认）、一次性 `migrate`、一次性 `seed`、`api`、`nginx`；PostgreSQL 17 通过 `docker-compose.postgres.yml` overlay 提供。
-- nginx 托管 SPA 并反向代理 `/api`；MySQL 使用持久卷；API、nginx、MySQL 配置健康检查。
+- 服务：`mysql:8.0`（默认）、一次性 `migrate`、一次性 `seed`、`api`、`nginx`；PostgreSQL 17 通过 `docker-compose.postgres.yml` overlay 提供，复用同一套 `api`/`nginx` 定义。
+- nginx 托管 SPA 并反向代理 `/api`；数据库使用持久卷（MySQL `mysql-data`、PostgreSQL `pg-data`）；API、nginx 与数据库均配置健康检查。
 - 配置通过环境变量覆盖 `config.yaml` 默认值；密钥只走环境变量，不写入镜像或仓库。
 - 关键环境变量：`DATABASE_DSN`、`ADMIN_INITIAL_PASSWORD`、`SECURITY_COOKIE_SECURE`、`ENABLE_SWAGGER`。
 - 刷新 Cookie 的 `Secure` 默认按 Host 判定：请求目标是 `localhost`/回环地址时为 `false`（本地 HTTP 开发），其余地址为 `true`；`SECURITY_COOKIE_SECURE`（环境变量，优先）或 `security.cookieSecure`（配置）一旦显式设置即覆盖该默认，非法取值回退到 Host 判定。因此经域名或内网 IP 走纯 HTTP 的部署必须显式设置 `SECURITY_COOKIE_SECURE=false`，否则浏览器不会保存刷新 Cookie。
 
+## 镜像内的配置回退
+
+- `manifest/config/config.yaml` 被 `.gitignore` 忽略（含本地 DSN 与密钥），干净检出没有该文件。此时 GoFrame 会回退到 `server.address: ":0"`，API 监听随机端口，镜像对外发布的 `8000` 与健康检查都匹配不上。
+- 因此 `app/admin/Dockerfile` 在构建末尾执行：构建上下文里没有 `manifest/config/config.yaml` 时，把提交在仓库里的 `config.default.yaml` 复制成它。镜像自带一份可用默认配置，`8000` 端口与健康检查成立；部署再用环境变量覆盖真正需要变的项。
+- **风险**：`.dockerignore` 没有排除 `manifest/config/config.yaml`。若本地存在这个被 git 忽略的文件，`docker build` 会把它当作构建上下文的一部分，`COPY app/admin/manifest` 会把它打进镜像，覆盖 `config.default.yaml`，可能把本地 DSN 或密钥固化进交付物。构建对外镜像前确认该文件不存在（或临时改名），并在 CI/发布机上只做干净检出构建。
+
 ## PostgreSQL（v1.2）
 
-- PostgreSQL 17 与 MySQL 8 同级，默认仍为 MySQL。PG 使用 overlay：`docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d`，服务顺序仍为 `migrate -> seed -> api`。
-- `migrate` 使用 `/migrations/postgres` 与 `postgres://...?sslmode=disable`；`seed`/`api` 使用 `DATABASE_DSN=pgsql:...`。本地与 Compose 用 `sslmode=disable`，生产按托管 PG 要求设置 `require` 或 `verify-full`。
-- PG 数据在 `pg-data` 卷；备份与恢复使用 `pg_dump`/`pg_restore`，并定期验证恢复流程。
-- 冒烟：`SMOKE_DB=postgres bash hack/smoke-compose.sh`。
+- PostgreSQL 17 与 MySQL 8 同级为受支持数据库，默认仍为 MySQL。PG 使用 overlay：`docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d`，服务顺序仍为 `migrate -> seed -> api`。
+- overlay 只改数据库接线：`postgres` 服务替换 `mysql`（base 里的 `mysql` 被放入非激活 profile），`migrate` 指向 `/migrations/postgres` 与 `postgres://...?sslmode=disable`，`seed`/`api` 改用 `DATABASE_DSN=pgsql:...`。数据在 `pg-data` 卷。
+- 切换数据库只改 `DATABASE_DSN` 的 scheme：同一个镜像既服务 MySQL 客户也服务 PostgreSQL 客户，不需要第二套镜像或 Compose 文件。
+- TLS：本地与 Compose 用 `sslmode=disable`；生产按托管 PG 要求设置 `require` 或 `verify-full`。会话时区由应用在 DSN 上固定为 UTC（`timezone=UTC`）。
+- 冒烟：`SMOKE_DB=postgres bash hack/smoke-compose.sh`（默认 `SMOKE_DB=mysql`）。
+
+## 备份与恢复
+
+- MySQL：Dokploy 卷备份或外部 cron 导出，定期验证恢复流程。
+- PostgreSQL：`pg_dump` / `pg_restore`，写入同一备份通道并同样定期演练恢复。备份恢复不涉及额外步骤（`citext` 是 PostgreSQL 13+ 自带的可信扩展，`000001` 迁移里的 `CREATE EXTENSION IF NOT EXISTS` 在恢复后的空库上会重新建好）。
+- 两库的备份产物分开保存；两者都必须在恢复演练里跑通 `migrate up` 后 API 可登录。
+
+## 从 v1.1 原地升级（MySQL）
+
+- 升级到 v1.2 只需替换镜像，不需要改 schema，也不需要重跑迁移：`000001`–`000006` 从 `manifest/sql/` 移到 `manifest/sql/mysql/` 时文件名与版本号不变，golang-migrate 只按版本号记账，已部署库的 `schema_migrations` 继续有效（实测：旧布局应用后 `schema_migrations` 为 `6,0`，改用新路径再 `migrate up` 输出 `no change`）。
+- 升级顺序仍是 `migrate -> seed -> api`；`seed` 幂等，不会覆盖管理员手工改过的值。
+- 从 MySQL 迁到 PostgreSQL 不在支持范围内：不提供数据迁移或同步工具，PG 面向新建或空库部署（ADR-0020）。
 
 ## Dokploy（可选）
 
@@ -23,14 +42,13 @@
 - 生产环境设置 `ENABLE_SWAGGER=false`；经域名访问时刷新 Cookie 已默认 `Secure`，无需额外配置，仅在反向代理未透传原始 Host 或走纯 HTTP 时才需要显式设置 `SECURITY_COOKIE_SECURE`。
 - 迁移保留一次性 `migrate` 服务；Dokploy 支持 pre-deploy hook 时挂在那里，否则在切换流量前通过终端执行；禁止每个 API 副本启动时自动迁移。
 - 迁移后执行一次性 `seed` 服务；顺序为 `migrate -> seed -> api`。
-- MySQL 备份通过 Dokploy 卷备份或外部 cron 完成，并定期验证恢复流程；PostgreSQL 用 `pg_dump` 写入同一备份通道。
 
 ## 基础数据种子
 
-- v1.1 的字典、参数、职级、岗位与行政区划全部由一次性 `seed` 服务写入，无需额外导入步骤；区划数据随二进制内嵌（`internal/boot/seeddata/regions.sql`），离线部署无需外网。
-- 种子幂等：已存在的记录不覆盖，重复执行只补齐缺失项。管理员手工修改过的参数值不会被重跑种子覆盖。
-- 升级到 v1.1 时按 `migrate -> seed -> api` 顺序执行；`000003`–`000006` 迁移与种子必须在 API 启动前完成。
-- 区划数据版本记录在 `regions.sql` 文件头（`Version: 2026.11`，取自 modood/Administrative-divisions-of-China 的 `pca-code.json`，抓取日期 2026-11-30，3347 行、31 个省级）。更新时重新运行 `python3 hack/gen-regions.py` 生成 SQL（文件头自动写入抓取日期）、执行 `go test ./app/admin/internal/boot/`，再随镜像发布。区划为只读数据，无管理后台写入路径。
+- 字典、参数、职级、岗位与行政区划全部由一次性 `seed` 服务写入，无需额外导入步骤；区划数据随二进制内嵌，离线部署无需外网。
+- 区划单一数据源是 `app/admin/internal/boot/seeddata/regions.csv`（`//go:embed` 进二进制），由 Go 读取后按方言 upsert：PostgreSQL `ON CONFLICT (code) DO NOTHING`，MySQL `ON DUPLICATE KEY UPDATE code = code`。两库共用同一份 CSV，不存在两份 SQL 漂移的问题。
+- 种子幂等：已存在的记录不覆盖，重复执行只补齐缺失项。管理员手工修改过的参数值不会被重跑种子覆盖（两库实测：手工改为 `OPERATOR-EDITED` 后重跑 seed 仍保留）。
+- 区划数据版本记录在 CSV 文件头（`Version: 2026.11`，取自 modood/Administrative-divisions-of-China 的 `pca-code.json`，抓取日期 2026-11-30，3347 行、31 个省级）。更新时运行 `python3 hack/gen-regions.py <pca-code.json> <output.csv>` 重新生成 CSV（文件头自动写入抓取日期），执行 `go test ./app/admin/internal/boot/` 校验行数、省份数与父子完整性，再随镜像发布。区划为只读数据，无管理后台写入路径。
 
 ## 可移植性
 
@@ -39,5 +57,5 @@
 
 ## 交付前冒烟
 
-- 本地执行 `ADMIN_INITIAL_PASSWORD=<密码> bash hack/smoke-compose.sh`，脚本会构建镜像、启动完整栈、验证健康检查与登录、重复执行 migrate/seed 检查幂等、执行 `migrate down -all` 后重新 `up`，并在结束后 `down -v`。不传密码时脚本会随机生成一次性密码。
-- 默认端口为 nginx `18080`、API `18000`；可通过 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT` 覆盖，`SMOKE_LOG_DIR` 指定失败日志目录。
+- 本地执行 `ADMIN_INITIAL_PASSWORD=<密码> bash hack/smoke-compose.sh`（MySQL）或 `SMOKE_DB=postgres ADMIN_INITIAL_PASSWORD=<密码> bash hack/smoke-compose.sh`（PostgreSQL）。脚本构建镜像、启动完整栈、验证健康与就绪、断言 Swagger/OpenAPI 关闭、经 nginx 管理员登录、重复执行 `migrate`/`seed` 检查幂等、执行 `migrate down -all` 后重新 `up`，结束后 `down -v`。不传密码时脚本会随机生成一次性密码。
+- 默认端口为 nginx `18080`、API `18000`；可通过 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT` 覆盖，`SMOKE_PROJECT` 指定 Compose 项目名，`SMOKE_LOG_DIR` 指定失败日志目录。
