@@ -1,6 +1,6 @@
 # 代码生成器
 
-> v1.4 设计；票 02/03 已落地 MySQL 上的完整流程（含字典、脱敏、审计与部门数据权限）。
+> v1.4 已落地：MySQL 8 与 PostgreSQL 17 上都完成了反查、生成、漂移检测与端到端验收。
 > 完整设计以本文件与 [`.scratch/rbac-v1.4/spec.md`](../.scratch/rbac-v1.4/spec.md) 为准；决策背景见 ADR-0024（开发期 CLI）、ADR-0025（扩展点注册）、ADR-0026（规格与表结构分离）。
 
 ## 它做什么
@@ -44,7 +44,7 @@ go run ./app/codegen init --refresh --module notice_type
 go run ./app/codegen init --refresh --drop-columns --module notice_type
 ```
 
-`generate` 发现 `app/admin/internal/dao/<table>.go` 缺失时调用 `gf gen dao`；`gf` 不可用则报错并给出命令。生成后自动跑 `gofmt` 与 `go build ./app/admin/...`，前端只打印 `npm run check` 提示。
+`generate` 发现 `app/admin/internal/dao/<table>.go` 缺失时调用 `gf gen dao`；`gf` 不可用则报错并给出命令。写入完成后自动执行 `go build ./app/admin/...`，编译失败即返回非零；前端不自动执行，验收脚本负责 `npm run typecheck`（见「测试」）。
 
 ## 模块规格
 
@@ -208,11 +208,11 @@ fields:
 
 ## 测试
 
-- golden：最小表 `sys_demo` 与富表 `sys_notice_type` 的全部产物。
-- 反查：MySQL 8 与 PostgreSQL 17 同一套测试体（`TEST_DATABASE_DSN` 的 scheme 选方言、DDL 与反查器），断言列数、主键/自增、默认值、长度、注释与类型族完全一致；未知类型在两方言上都落到 `KindUnknown` 并由 `validate` 给出相同警告。
-- CLI：`init --yes`、`generate --dry-run`、`--force`、重复生成幂等、`overrides/` 优先级、`validate` 失败路径。
-- 编译冒烟：生成到临时目录后 `gofmt -l` 为空、`go build ./...` 通过。
-- 端到端人工验收入 `docs/testing.md`。
+- golden：最小表 `sys_demo` 与富表 `sys_notice_type` 的全部产物，外加 `manifest.txt`（路径 + 归属策略）。模板或归属改动会逐字节失败，确认后用 `go test ./app/codegen/internal/render/ -run Golden -update` 重写。
+- 反查与管线：MySQL 8 与 PostgreSQL 17 同一套测试体（`TEST_DATABASE_DSN` 的 scheme 选方言、DDL 与反查器）。`app/codegen/integration` 从活表反查、推导规格、渲染并与 golden 比较；`sys_demo` 的推导结果还必须与提交的规格完全相等。漂移用例覆盖新增列拒绝、`--refresh` 合并且保留删列、`--drop-columns` 后恢复生成、重复生成零写入。
+- CLI：缺主键、未知类型（警告但写规格）、非法路由、未确认漂移拒绝生成与 `--force` 绕过，全部通过 `openProjectFn` 注入夹具表，不需要数据库。
+- 编译与类型检查：`bash hack/test-codegen.sh <mysql|postgres> --verify` 在干净检出里跑真实 CLI（`init` → `generate`，富表用提交的规格），再执行 `go build ./...` 与 `npm run typecheck`；结束时删除生成的演示文件。CI 的 `codegen` job 在双库 matrix 上跑这条命令。
+- 端到端人工验收见 `docs/testing.md`。
 
 ## 限制
 

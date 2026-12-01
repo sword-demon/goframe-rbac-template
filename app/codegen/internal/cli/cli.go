@@ -20,6 +20,10 @@ import (
 
 const commandTimeout = 5 * time.Minute
 
+// openProjectFn is the seam tests replace: the command bodies then run against
+// a fixture table instead of a live database. Production keeps openProject.
+var openProjectFn = openProject
+
 // Run dispatches a command and returns the process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -74,7 +78,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	root, _, db, loader, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	root, _, db, loader, code := openProjectFn(ctx, *rootFlag, *dsnFlag, stderr)
 	if code != 0 {
 		return code
 	}
@@ -206,7 +210,7 @@ func runGenerate(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	root, dsn, db, loader, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	root, dsn, db, loader, code := openProjectFn(ctx, *rootFlag, *dsnFlag, stderr)
 	if code != 0 {
 		return code
 	}
@@ -253,7 +257,7 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	root, _, db, loader, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	root, _, db, loader, code := openProjectFn(ctx, *rootFlag, *dsnFlag, stderr)
 	if code != 0 {
 		return code
 	}

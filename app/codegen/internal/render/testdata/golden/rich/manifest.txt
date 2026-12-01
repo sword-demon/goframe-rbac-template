@@ -1,0 +1,7 @@
+app/admin/api/noticetype/v1/noticetype.go	scaffold-once
+app/admin/internal/controller/generated/noticetype.go	scaffold-once
+app/admin/internal/service/noticetype/noticetype.go	scaffold-once
+app/admin/internal/boot/generated_notice_type.go	generated-owned
+web/src/api/generated/noticetype.ts	generated-owned
+web/src/views/system/notice-type/index.vue	scaffold-once
+app/admin/internal/service/scope/generated_notice_type.go	generated-owned

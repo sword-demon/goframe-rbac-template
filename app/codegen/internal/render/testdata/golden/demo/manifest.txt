@@ -1,0 +1,6 @@
+app/admin/api/demo/v1/demo.go	scaffold-once
+app/admin/internal/controller/generated/demo.go	scaffold-once
+app/admin/internal/service/demo/demo.go	scaffold-once
+app/admin/internal/boot/generated_demo.go	generated-owned
+web/src/api/generated/demo.ts	generated-owned
+web/src/views/system/demo/index.vue	scaffold-once
