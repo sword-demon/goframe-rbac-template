@@ -151,8 +151,12 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 		{regionMenuID, "region:list", "button", "查询行政区划"},
 		{0, "sensitive:view", "api", "查看敏感字段明文"},
 		// Appended rather than inserted so the sort values of the rows above stay
-		// what an existing database already holds.
+		// what an existing database already holds. The 任务调度 actions are `api`
+		// rows like `audit:list`: the menu model has no separate button node for
+		// them, and v-permission reads whatever code /auth/me returns, so a second
+		// row per action would only make the grant tree noisier.
 		{jobMenuID, "job:list", "api", "查询任务调度"},
+		{jobMenuID, "job:run", "api", "立即执行任务"},
 	}
 	for i, action := range actions {
 		if _, err = ensurePermission(ctx, permissionSeed{

@@ -115,11 +115,15 @@ func toRunItem(row entity.SysJobRun) v1.RunItem {
 
 // formatTime renders a nullable timestamp in UTC, leaving it empty when the column
 // has no value: a run that has not started yet has no started_at.
+//
+// Layout, not Format: gtime.Time.Format takes gtime's own Y-m-d H:i:s dialect, so a
+// stdlib layout handed to it comes back verbatim ("2006-01-02 15:04:05") instead of
+// as the time.
 func formatTime(value *gtime.Time) string {
 	if value == nil {
 		return ""
 	}
-	return value.UTC().Format(timestampLayout)
+	return value.UTC().Layout(timestampLayout)
 }
 
 func formatNextRuns(runs []time.Time) []string {
