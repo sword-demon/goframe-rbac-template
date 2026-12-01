@@ -1,0 +1,27 @@
+import http from '../http'
+import type { PageResult } from '../types'
+
+export interface {{.GoName}}Item {
+  id: number
+{{- range .ItemFields}}
+  {{.JSONName}}: {{.TSType}}
+{{- end}}
+{{- if .HasCreatedAt}}
+  createdAt?: string
+{{- end}}
+}
+
+export const {{.ClientName}} = {
+  list(params: Record<string, unknown>) {
+    return http.get<never, PageResult<{{.GoName}}Item>>('{{.Route}}', { params })
+  },
+  create(data: Record<string, unknown>) {
+    return http.post<never, { id: number }>('{{.Route}}', data)
+  },
+  update(id: number, data: Record<string, unknown>) {
+    return http.put<never, Record<string, never>>(`{{.Route}}/${id}`, data)
+  },
+  remove(id: number) {
+    return http.delete<never, Record<string, never>>(`{{.Route}}/${id}`)
+  },
+}

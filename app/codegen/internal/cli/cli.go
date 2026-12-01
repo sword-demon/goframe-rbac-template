@@ -1,0 +1,238 @@
+// Package cli implements the dev-time commands: init, generate and validate.
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/database"
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/generate"
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/introspect"
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/project"
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/spec"
+)
+
+const commandTimeout = 5 * time.Minute
+
+// Run dispatches a command and returns the process exit code.
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usage(stderr)
+		return 2
+	}
+	switch args[0] {
+	case "init":
+		return runInit(args[1:], stdout, stderr)
+	case "generate":
+		return runGenerate(args[1:], stdout, stderr)
+	case "validate":
+		return runValidate(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		usage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "未知命令 %q\n", args[0])
+		usage(stderr)
+		return 2
+	}
+}
+
+func runInit(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	tableName := fs.String("table", "", "已存在的表名")
+	module := fs.String("module", "", "模块码，默认从表名推导")
+	rootFlag := fs.String("root", "", "仓库根目录，默认向上查找 go.mod")
+	dsnFlag := fs.String("dsn", "", "数据库链接，默认 DATABASE_DSN 或 manifest/config")
+	dryRun := fs.Bool("dry-run", false, "只打印规格，不写文件")
+	fs.Bool("yes", false, "接受推断结果（非交互）")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *tableName == "" {
+		fmt.Fprintln(stderr, "init 需要 --table")
+		return 2
+	}
+	if *module == "" {
+		*module = spec.ModuleFromTable(*tableName)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+
+	root, _, db, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	if code != 0 {
+		return code
+	}
+	defer db.Close()
+
+	table, err := introspect.NewMySQL(db).Table(ctx, *tableName)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	derived, _ := spec.Derive(table, *module)
+	problems := spec.Validate(derived, table)
+	spec.PrintProblems(stdout, problems)
+	if spec.HasErrors(problems) {
+		fmt.Fprintln(stderr, "推断结果未通过校验，未写入规格")
+		return 1
+	}
+
+	path := spec.Path(root, *module)
+	if _, err = os.Stat(path); err == nil {
+		fmt.Fprintf(stderr, "规格已存在：%s；请直接编辑，或使用后续票的 --refresh\n", path)
+		return 1
+	} else if !os.IsNotExist(err) {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	data, err := spec.Marshal(derived)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "%s", data)
+	if *dryRun {
+		return 0
+	}
+	if err = spec.Save(path, derived); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "规格已写入 %s\n", path)
+	return 0
+}
+
+func runGenerate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	module := fs.String("module", "", "模块码")
+	rootFlag := fs.String("root", "", "仓库根目录，默认向上查找 go.mod")
+	dsnFlag := fs.String("dsn", "", "数据库链接，默认 DATABASE_DSN 或 manifest/config")
+	force := fs.Bool("force", false, "覆盖脚手架一次的产物")
+	dryRun := fs.Bool("dry-run", false, "只打印产物，不写文件")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *module == "" {
+		fmt.Fprintln(stderr, "generate 需要 --module")
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+
+	root, dsn, db, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	if code != 0 {
+		return code
+	}
+	defer db.Close()
+
+	loader := introspect.NewMySQL(db)
+	if _, err := generate.Generate(ctx, loader, root, *module, *force, *dryRun, stdout); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *dryRun {
+		return 0
+	}
+	loaded, err := spec.Load(spec.Path(root, *module))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	runner := generate.ExecRunner{Stdout: stdout, Stderr: stderr}
+	if err = generate.EnsureDAO(ctx, runner, root, loaded.Table, dsn); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err = generate.Build(ctx, runner, root); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "生成完成")
+	return 0
+}
+
+func runValidate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	module := fs.String("module", "", "模块码")
+	rootFlag := fs.String("root", "", "仓库根目录，默认向上查找 go.mod")
+	dsnFlag := fs.String("dsn", "", "数据库链接，默认 DATABASE_DSN 或 manifest/config")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *module == "" {
+		fmt.Fprintln(stderr, "validate 需要 --module")
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+
+	root, _, db, code := openProject(ctx, *rootFlag, *dsnFlag, stderr)
+	if code != 0 {
+		return code
+	}
+	defer db.Close()
+
+	loaded, err := spec.Load(spec.Path(root, *module))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	table, err := introspect.NewMySQL(db).Table(ctx, loaded.Table)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	problems := spec.Validate(loaded, table)
+	spec.PrintProblems(stdout, problems)
+	if spec.HasErrors(problems) {
+		return 1
+	}
+	fmt.Fprintln(stdout, "规格有效")
+	return 0
+}
+
+func openProject(ctx context.Context, rootFlag, dsnFlag string, stderr io.Writer) (string, string, *sql.DB, int) {
+	root := rootFlag
+	if root == "" {
+		found, err := project.FindRoot(".")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return "", "", nil, 1
+		}
+		root = found
+	}
+	dsn, err := project.DSN(root, dsnFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return "", "", nil, 1
+	}
+	db, err := database.OpenMySQL(ctx, dsn)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return "", "", nil, 1
+	}
+	return root, dsn, db, 0
+}
+
+func usage(out io.Writer) {
+	fmt.Fprint(out, `用法: codegen <command> [options]
+
+命令:
+  init      从已存在的表推断规格，写入 app/admin/manifest/codegen/<module>.yaml
+  generate  按规格生成 Go/Vue/菜单种子
+  validate  校验规格与活表
+
+示例:
+  go run ./app/codegen init --table sys_demo --module demo
+  go run ./app/codegen generate --module demo
+  go run ./app/codegen validate --module demo
+`)
+}

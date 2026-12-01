@@ -1,0 +1,191 @@
+# 代码生成器
+
+> v1.4 设计；票 02/03 已落地 MySQL 上的完整流程（含字典、脱敏、审计与部门数据权限）。
+> 完整设计以本文件与 [`.scratch/rbac-v1.4/spec.md`](../.scratch/rbac-v1.4/spec.md) 为准；决策背景见 ADR-0024（开发期 CLI）、ADR-0025（扩展点注册）、ADR-0026（规格与表结构分离）。
+
+## 它做什么
+
+对着一个**已存在的表**生成单表 CRUD 的完整垂直切片：
+
+- Go：`api` 载荷、`controller`、`service`、路由注册、菜单与权限种子。
+- Vue：视图、API client 与类型。
+- DAO / DO / entity 不生成，交给 `gf gen dao`。
+
+## 它不做什么
+
+- 不生成建表 DDL —— 迁移仍是 schema 的唯一来源。
+- 不生成测试、不做 admin 内的运行期页面。
+- 不支持主子表、树表、导入导出、文件上传、批量操作。
+- 不进入任何生产镜像。
+
+## 前提
+
+1. 表已经通过迁移建好并应用。
+2. `app/codegen` 位于仓库根，按 `go.mod` 定位 root。
+3. DSN 取 `DATABASE_DSN`；没有则读 `app/admin/manifest/config/config.yaml`。**不读** `app/admin/hack/config.yaml`。
+
+## 命令
+
+```bash
+# 1. 从表生成规格初稿（交互式，--yes 接受全部默认）
+go run ./app/codegen init --table sys_notice_type
+
+# 2. 生成代码（--dry-run 只打印将写的文件，--force 覆盖“脚手架一次”的文件）
+go run ./app/codegen generate --module notice_type
+go run ./app/codegen generate --module notice_type --dry-run
+go run ./app/codegen generate --module notice_type --force
+
+# 3. 校验规格与活表是否漂移
+go run ./app/codegen validate --module notice_type
+```
+
+`generate` 发现 `app/admin/internal/dao/<table>.go` 缺失时调用 `gf gen dao`；`gf` 不可用则报错并给出命令。生成后自动跑 `gofmt` 与 `go build ./app/admin/...`，前端只打印 `npm run check` 提示。
+
+## 模块规格
+
+位置：`app/admin/manifest/codegen/<module>.yaml`。提交进仓库，是生成与重生成的事实源。
+
+```yaml
+version: 1
+module: notice_type
+table: sys_notice_type
+route: /notice-types
+menu:
+  name: 通知类型
+  parent: menu:system
+  icon: Bell
+  sort: 20
+dataScope: dept        # "" | dept
+audit: true
+permissions:
+  - notice_type:list
+  - notice_type:create
+  - notice_type:update
+  - notice_type:delete
+fields:
+  - column: name
+    label: 名称
+    control: input     # input | textarea | number | switch | select | datetime
+    list: true
+    form: true
+    query: like        # "" | eq | like | between
+    required: true
+    maxLength: 64
+  - column: level
+    label: 级别
+    control: select
+    dict: notice_level
+    list: true
+    form: true
+    query: eq
+  - column: phone
+    label: 联系电话
+    control: input
+    mask: phone        # phone | email | id_card | bank_card | address
+    list: true
+    form: true
+  - column: status
+    label: 状态
+    control: switch
+    list: true
+    form: true
+    query: eq
+  - column: published_at
+    label: 发布时间
+    control: datetime
+    list: true
+    form: false
+    query: between
+  - column: remark
+    label: 备注
+    control: textarea
+    list: true
+    form: true
+```
+
+- `created_at` / `updated_at` / `deleted_at` 自动隐藏；表有 `deleted_at` 走软删除，没有就硬删除。数据权限与审计用的 `dept_id` / `created_by` 列不需要写进 `fields`。
+- 必填由表结构推导：`NOT NULL` 且没有默认值才是必填；有默认值的列在 `init` 后可选，生成代码把默认值写进请求 tag（`d:"…"`）和前端表单初值。规格里的 `required` / `maxLength` 覆盖表推导值，后端 tag 与前端规则同源。
+- 可为空的业务列会被 `validate` 拒绝：`gf gen dao` 会把它们映射成指针，当前模板没有指针分支。请在表上改为 `NOT NULL` 并给默认值（时间字段除外）。
+- 查询算子写在规格里，不从列类型猜：
+  - `eq` → 单值参数，字典字段渲染下拉；
+  - `like` → 去空白后 `%keyword%`；
+  - `between` → `<field>Start` / `<field>End` 两个参数，只适用于时间字段，视图渲染两个日期时间选择器。
+- 字典字段用 `control: select` + `dict: <code>`；控件与 `dict` 必须成对出现，空字典不会伪造选项。列表显示字典标签，表单与筛选使用字典值。
+- `mask` 只适用于字符串字段。列表默认遮蔽；拥有 `sensitive:view` 时返回明文并写 `<module>.sensitive.view` 审计。编辑表单不回填脱敏值，留空表示保持不变，避免把掩码写回库。
+- `dataScope: dept` 要求表中有 `dept_id`（生成器按它过滤），可选 `created_by`（SELF 范围按它过滤；没有该列时 SELF 范围看不到任何行）。生成器额外产出 `internal/service/scope/generated_<module>.go` 登记描述符。
+- `audit: true` 时 create / update / delete 各写一条 `<module>.create|update|delete` 审计；默认关闭。
+- `validate` 报告新增/删除列；`init --refresh` 合并新列并保留用户设置，不自动删列（票 04）。
+
+## 命名映射
+
+以 `sys_notice_type` 为例：
+
+| 产物 | 值 | 规则 |
+| --- | --- | --- |
+| 模块码 / 规格文件名 | `notice_type` | 去 `sys_` 前缀，保留下划线 |
+| 权限码 | `notice_type:list` / `:create` / `:update` / `:delete` | 与现有 `job:list` 同风格 |
+| Go 包与目录 | `noticetype` | 去下划线 |
+| API 路径 | `/notice-types` | 下划线→连字符，朴素复数，规格可写死 |
+| 前端视图 | `views/system/notice-type/index.vue` | 菜单 `component` = `system/notice-type/index` |
+| 菜单父节点 | `menu:system`（默认） | 排序缺省追加到末尾 |
+
+## 生成文件与归属
+
+| 文件 | 归属 | 重生成行为 |
+| --- | --- | --- |
+| `app/admin/api/<pkg>/v1/<pkg>.go` | 脚手架一次 | 存在即跳过，`--force` 覆盖 |
+| `app/admin/internal/controller/generated/<pkg>.go` | 脚手架一次 | 存在即跳过，`--force` 覆盖 |
+| `app/admin/internal/service/<pkg>/<pkg>.go` | 脚手架一次 | 同上 |
+| `web/src/views/system/<kebab>/index.vue` | 脚手架一次 | 同上 |
+| `app/admin/internal/boot/generated_<module>.go` | 生成器拥有 | 每次重写 |
+| `app/admin/internal/service/scope/generated_<module>.go` | 生成器拥有（opt-in） | 每次重写 |
+| `web/src/api/generated/<module>.ts` | 生成器拥有 | 每次重写 |
+
+「生成器拥有」的文件不要手改 —— 改动会在下次生成时丢失；要改行为就改规格或模板。
+
+## 扩展点（一次性改造）
+
+- **路由**：`cmd.go` 里加一行 `generated.Bind(group)`；生成模块通过 `init` 收集。生成模块是叶子模块，controller 自行构造 service，不改 `container.go`。
+- **种子**：`internal/boot/seed_hooks.go` 声明 `generatedSeeders` 与 `RegisterSeeder`；生成文件放 `internal/boot/generated_<module>.go`，package `boot`，从 `init` 调用 `RegisterSeeder`。既有种子事务按注册顺序执行，首个错误回滚。
+- **数据权限**：`scope` 包留 `registerScope` / `lookupScope` 收集点；只有规格声明 `dataScope: dept` 时才生成描述符。
+- **前端**：`catalog.ts` 静态 catalog 优先，`import.meta.glob('../views/system/*/index.vue')` 只兜底生成模块约定目录；`dynamic.ts` 经 `componentForMenu` 取组件，未安装的生成路径由 guard 返回 403。
+
+## 安全语义
+
+- 生成模块的每个接口都在 handler 内调用 `authz.Require`，权限码为四个固定动作。
+- 脱敏字段默认遮蔽；`sensitive:view` 才返回明文，并始终写审计。
+- `dataScope: dept` 与 `audit: true` 都是显式开关，默认关闭。
+- 唯一键冲突走现有 `dberr` 映射为 `CodeConflict`。
+
+## 模板
+
+- Go `text/template` + `go:embed`，每个产物一个命名模板。
+- 覆盖：`app/codegen/overrides/` 放同名文件即可替换，不需要改代码。
+- 代码内维护「模板名 → 输出路径」映射；分类（脚手架一次 / 生成器拥有）写在模板元数据里。
+
+## 类型映射
+
+| SQL 类型 | 控件 |
+| --- | --- |
+| `INT` / `BIGINT` / `SMALLINT` | number |
+| `VARCHAR` / `CHAR` | input |
+| `TEXT` | textarea |
+| `BOOLEAN` / `TINYINT(1)` / 状态类 | switch |
+| 任意字符串列（规格声明 `dict`） | select |
+| `DATE` / `DATETIME` / `TIMESTAMPTZ` | datetime（只出现在列表，生成器不写时间字段） |
+| `JSON` / `JSONB` | textarea |
+| 未知 | input + 警告（不猜） |
+
+## 测试
+
+- golden：最小表 `sys_demo` 与富表 `sys_notice_type` 的全部产物。
+- 反查：MySQL 8 与 PostgreSQL 17 同一套测试体。
+- CLI：`init --yes`、`generate --dry-run`、`--force`、重复生成幂等、`overrides/` 优先级、`validate` 失败路径。
+- 编译冒烟：生成到临时目录后 `gofmt -l` 为空、`go build ./...` 通过。
+- 端到端人工验收入 `docs/testing.md`。
+
+## 限制
+
+- 英语复数用朴素 `+s`；不规则路由在规格里写死。
+- 未知 SQL 类型只警告，`validate` 会显式报出。
+- 不支持组合主键或非 `id` 主键。

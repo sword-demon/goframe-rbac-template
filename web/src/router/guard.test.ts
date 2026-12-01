@@ -101,6 +101,17 @@ describe('auth route guard', () => {
     ).resolves.toEqual({ path: '/403' })
   })
 
+  it('returns 403 for a generated route that is not installed', async () => {
+    const guard = createAuthGuard(
+      () => makeAuth(),
+      () => false
+    )
+
+    await expect(
+      guard(location('/system/codegen-fixture', { name: 'not-found' }))
+    ).resolves.toEqual({ path: '/403' })
+  })
+
   it('re-enters the URL after installing dynamic routes', async () => {
     const auth = makeAuth({ menus })
     const guard = createAuthGuard(

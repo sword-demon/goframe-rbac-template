@@ -1,0 +1,113 @@
+package generated
+
+import (
+	"context"
+
+	v1 "{{.ImportPrefix}}/app/admin/api/{{.GoPackage}}/v1"
+	"{{.ImportPrefix}}/app/admin/internal/middleware/response"
+{{- if .HasBetween}}
+	"{{.ImportPrefix}}/app/admin/internal/query"
+{{- end}}
+	"{{.ImportPrefix}}/app/admin/internal/service/authz"
+	svc "{{.ImportPrefix}}/app/admin/internal/service/{{.GoPackage}}"
+)
+
+type {{.GoName}}Controller struct {
+	service *svc.Service
+}
+
+func New{{.GoName}}V1() *{{.GoName}}Controller {
+	return &{{.GoName}}Controller{service: svc.New()}
+}
+
+func init() {
+	Register(New{{.GoName}}V1())
+}
+
+func (c *{{.GoName}}Controller) List(ctx context.Context, req *v1.ListReq) (*v1.ListRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:list"); err != nil {
+		return nil, err
+	}
+{{- range .BetweenFields}}
+	{{.GoName}}Start, err := query.Time(req.{{.StartName}})
+	if err != nil {
+		return nil, err
+	}
+	{{.GoName}}End, err := query.Time(req.{{.EndName}})
+	if err != nil {
+		return nil, err
+	}
+{{- end}}
+	total, list, err := c.service.List(ctx, svc.ListQuery{
+{{- range .QueryFields}}
+{{- if .Between}}
+		{{.StartName}}: {{.GoName}}Start,
+		{{.EndName}}: {{.GoName}}End,
+{{- else}}
+		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+{{- end}}
+		Page:     req.Page,
+		PageSize: req.PageSize,
+	})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]v1.Item, 0, len(list))
+	for _, item := range list {
+		items = append(items, to{{.GoName}}Item(item))
+	}
+	return &v1.ListRes{Total: total, List: items}, nil
+}
+
+func (c *{{.GoName}}Controller) Create(ctx context.Context, req *v1.CreateReq) (*v1.CreateRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:create"); err != nil {
+		return nil, err
+	}
+	id, err := c.service.Create(ctx, svc.CreateInput{
+{{- range .FormFields}}
+		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+	})
+	if err != nil {
+		return nil, err
+	}
+	response.SetCreated(ctx)
+	return &v1.CreateRes{Id: id}, nil
+}
+
+func (c *{{.GoName}}Controller) Update(ctx context.Context, req *v1.UpdateReq) (*v1.UpdateRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:update"); err != nil {
+		return nil, err
+	}
+	if err := c.service.Update(ctx, req.Id, svc.UpdateInput{
+{{- range .FormFields}}
+		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+	}); err != nil {
+		return nil, err
+	}
+	return &v1.UpdateRes{}, nil
+}
+
+func (c *{{.GoName}}Controller) Delete(ctx context.Context, req *v1.DeleteReq) (*v1.DeleteRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:delete"); err != nil {
+		return nil, err
+	}
+	if err := c.service.Delete(ctx, req.Id); err != nil {
+		return nil, err
+	}
+	return &v1.DeleteRes{}, nil
+}
+
+func to{{.GoName}}Item(item svc.View) v1.Item {
+	return v1.Item{
+		Id: item.Id,
+{{- range .ItemFields}}
+		{{.GoName}}: item.{{.GoName}},
+{{- end}}
+{{- if .HasCreatedAt}}
+		CreatedAt: item.CreatedAt,
+{{- end}}
+	}
+}

@@ -1,0 +1,308 @@
+<template>
+  <div>
+    <el-card>
+      <div class="toolbar">
+{{- range .QueryFields}}
+{{- if .Between}}
+        <el-date-picker
+          v-model="filters.{{.StartJSON}}"
+          type="datetime"
+          value-format="YYYY-MM-DD HH:mm:ss"
+          placeholder="{{.Label}}开始"
+          class="status"
+        />
+        <el-date-picker
+          v-model="filters.{{.EndJSON}}"
+          type="datetime"
+          value-format="YYYY-MM-DD HH:mm:ss"
+          placeholder="{{.Label}}结束"
+          class="status"
+        />
+{{- else if .IsDict}}
+        <el-select v-model="filters.{{.JSONName}}" placeholder="{{.Label}}" clearable class="status">
+          <el-option v-for="option in dictOptions['{{.JSONName}}']" :key="option.value" :label="option.label" :value="option.value" />
+        </el-select>
+{{- else if .IsStatus}}
+        <el-select v-model="filters.{{.JSONName}}" placeholder="{{.Label}}" clearable class="status">
+          <el-option label="启用" :value="1" />
+          <el-option label="禁用" :value="0" />
+        </el-select>
+{{- else}}
+        <el-input v-model="filters.{{.JSONName}}" placeholder="{{.Label}}" clearable class="search" @keyup.enter="load" />
+{{- end}}
+{{- end}}
+        <el-button @click="load">查询</el-button>
+        <el-button v-permission="'{{.Module}}:create'" type="primary" @click="openCreate">新增{{.MenuName}}</el-button>
+      </div>
+
+      <el-table v-loading="loading" :data="rows" stripe>
+{{- range .ListFields}}
+{{- if eq .Control "switch"}}
+        <el-table-column label="{{.Label}}" width="100">
+          <template #default="{ row }">
+            <el-tag :type="row.{{.JSONName}} === 1 ? 'success' : 'info'" v-text="row.{{.JSONName}} === 1 ? '启用' : '禁用'" />
+          </template>
+        </el-table-column>
+{{- else if .IsDict}}
+        <el-table-column label="{{.Label}}" min-width="140">
+          <template #default="{ row }">
+            <span v-text="dictLabels['{{.JSONName}}']?.[String(row.{{.JSONName}})] ?? row.{{.JSONName}}" />
+          </template>
+        </el-table-column>
+{{- else}}
+        <el-table-column prop="{{.JSONName}}" label="{{.Label}}" min-width="140" />
+{{- end}}
+{{- end}}
+        <el-table-column label="操作" width="160" fixed="right">
+          <template #default="{ row }">
+            <el-button v-permission="'{{.Module}}:update'" link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button v-permission="'{{.Module}}:delete'" link type="danger" @click="remove(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        class="pager"
+        :total="total"
+        :page-sizes="[10, 20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="load"
+        @size-change="load"
+      />
+    </el-card>
+
+    <el-dialog v-model="dialogVisible" :title="editingId ? `编辑{{.MenuName}}` : `新增{{.MenuName}}`" width="520px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
+{{- range .FormFields}}
+        <el-form-item label="{{.Label}}" prop="{{.JSONName}}">
+{{- if eq .Control "textarea"}}
+          <el-input v-model="form.{{.JSONName}}" type="textarea" :rows="3" />
+{{- else if eq .Control "number"}}
+          <el-input-number v-model="form.{{.JSONName}}" :min="0" />
+{{- else if eq .Control "switch"}}
+          <el-switch v-model="form.{{.JSONName}}" :active-value="1" :inactive-value="0" />
+{{- else if .IsDict}}
+          <el-select v-model="form.{{.JSONName}}" placeholder="{{.Label}}" clearable>
+            <el-option v-for="option in dictOptions['{{.JSONName}}']" :key="option.value" :label="option.label" :value="option.value" />
+          </el-select>
+{{- else if .IsMasked}}
+          <el-input v-model="form.{{.JSONName}}" placeholder="留空保持不变" />
+{{- else}}
+          <el-input v-model="form.{{.JSONName}}" />
+{{- end}}
+        </el-form-item>
+{{- end}}
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+{{- if .HasDict}}
+import { dictionary } from '../../../packages/dictionary'
+{{- end}}
+import { {{.ClientName}}, type {{.GoName}}Item } from '../../../api/generated/{{.GoPackage}}'
+
+interface FormModel {
+{{- range .FormFields}}
+  {{.JSONName}}: {{.TSType}}
+{{- end}}
+}
+
+interface Filters {
+{{- range .QueryFields}}
+{{- if .Between}}
+  {{.StartJSON}}: string
+  {{.EndJSON}}: string
+{{- else}}
+  {{.JSONName}}{{if eq .FilterZero "undefined"}}?{{end}}: {{.TSType}}
+{{- end}}
+{{- end}}
+}
+
+const loading = ref(false)
+const saving = ref(false)
+const rows = ref<{{.GoName}}Item[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(20)
+const dialogVisible = ref(false)
+const editingId = ref<number | null>(null)
+const formRef = ref<FormInstance>()
+
+const filters = reactive<Filters>({
+{{- range .QueryFields}}
+{{- if .Between}}
+  {{.StartJSON}}: '',
+  {{.EndJSON}}: '',
+{{- else}}
+  {{.JSONName}}: {{.FilterZero}},
+{{- end}}
+{{- end}}
+})
+
+{{- if .HasDict}}
+
+interface DictOption {
+  label: string
+  value: string | number
+}
+
+const dictFields: Record<string, string> = {
+{{- range .DictFields}}
+  {{.JSONName}}: '{{.Dict}}',
+{{- end}}
+}
+const dictNumeric: Record<string, boolean> = {
+{{- range .DictFields}}
+  {{.JSONName}}: {{if .DictNumeric}}true{{else}}false{{end}},
+{{- end}}
+}
+const dictOptions = reactive<Record<string, DictOption[]>>({})
+const dictLabels = reactive<Record<string, Record<string, string>>>({})
+
+async function loadDictionaries() {
+  await Promise.all(
+    Object.entries(dictFields).map(async ([field, code]) => {
+      try {
+        const items = await dictionary.items(code)
+        dictOptions[field] = items.map((item) => ({
+          label: item.label,
+          value: dictNumeric[field] ? Number(item.value) : item.value,
+        }))
+        dictLabels[field] = Object.fromEntries(
+          items.map((item) => [String(item.value), item.label])
+        )
+      } catch (error) {
+        ElMessage.error(error instanceof Error ? error.message : '字典加载失败')
+      }
+    })
+  )
+}
+{{- end}}
+
+function defaultForm(): FormModel {
+  return {
+{{- range .FormFields}}
+    {{.JSONName}}: {{.ZeroValue}},
+{{- end}}
+  }
+}
+
+const form = reactive<FormModel>(defaultForm())
+const rules: FormRules = {
+{{- range .FormFields}}
+{{- if .Required}}
+  {{.JSONName}}: [{ required: true, message: '请输入{{.Label}}', trigger: 'blur' }],
+{{- else if and .MaxLength .IsString}}
+  {{.JSONName}}: [{ max: {{.MaxLength}}, message: '{{.Label}}最多{{.MaxLength}}个字符', trigger: 'blur' }],
+{{- end}}
+{{- end}}
+}
+
+{{- if .HasDict}}
+onMounted(async () => {
+  await loadDictionaries()
+  await load()
+})
+{{- else}}
+onMounted(load)
+{{- end}}
+
+async function load() {
+  loading.value = true
+  try {
+    const data = await {{.ClientName}}.list({ ...filters, page: page.value, pageSize: pageSize.value })
+    rows.value = data.list
+    total.value = data.total
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function resetForm() {
+  Object.assign(form, defaultForm())
+  editingId.value = null
+  formRef.value?.clearValidate()
+}
+
+function openCreate() {
+  resetForm()
+  dialogVisible.value = true
+}
+
+function openEdit(row: {{.GoName}}Item) {
+  resetForm()
+  editingId.value = row.id
+{{- range .FormFields}}
+{{- if not .IsMasked}}
+  form.{{.JSONName}} = row.{{.JSONName}}
+{{- end}}
+{{- end}}
+  dialogVisible.value = true
+}
+
+async function save() {
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) {
+    return
+  }
+  saving.value = true
+  try {
+    if (editingId.value) {
+      await {{.ClientName}}.update(editingId.value, { ...form })
+    } else {
+      await {{.ClientName}}.create({ ...form })
+    }
+    ElMessage.success('保存成功')
+    dialogVisible.value = false
+    await load()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function remove(row: {{.GoName}}Item) {
+  try {
+    await ElMessageBox.confirm(`确认删除该{{.MenuName}}？`, '删除', { type: 'warning' })
+    await {{.ClientName}}.remove(row.id)
+    ElMessage.success('已删除')
+    await load()
+  } catch (e) {
+    if (e instanceof Error) {
+      ElMessage.error(e.message)
+    }
+  }
+}
+</script>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.search {
+  width: 240px;
+}
+.status {
+  width: 180px;
+}
+.pager {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+</style>

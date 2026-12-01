@@ -1,0 +1,199 @@
+package render
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/schema"
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/spec"
+)
+
+func demoSpec(t *testing.T) (spec.Spec, schema.Table) {
+	t.Helper()
+	table := schema.Table{
+		Name:    "sys_demo",
+		Comment: "示例",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "name", DBType: "varchar", Length: 64, Comment: "名称"},
+			{Name: "status", DBType: "tinyint", Comment: "状态", HasDefault: true, Default: "1"},
+			{Name: "sort", DBType: "int", Comment: "排序", HasDefault: true, Default: "0"},
+			{Name: "remark", DBType: "varchar", Length: 255, Comment: "备注", HasDefault: true},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+	derived, problems := spec.Derive(table, "demo")
+	if spec.HasErrors(problems) {
+		t.Fatalf("derive: %+v", problems)
+	}
+	return derived, table
+}
+
+func TestFilesForDemo(t *testing.T) {
+	s, table := demoSpec(t)
+	files, err := Files(s, table, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if len(files) != 6 {
+		t.Fatalf("files = %d, want 6", len(files))
+	}
+
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+	for _, path := range []string{
+		"app/admin/api/demo/v1/demo.go",
+		"app/admin/internal/controller/generated/demo.go",
+		"app/admin/internal/service/demo/demo.go",
+		"app/admin/internal/boot/generated_demo.go",
+		"web/src/api/generated/demo.ts",
+		"web/src/views/system/demo/index.vue",
+	} {
+		if _, ok := byPath[path]; !ok {
+			t.Fatalf("missing %s in %v", path, byPath)
+		}
+	}
+
+	assertContains(t, byPath["app/admin/api/demo/v1/demo.go"].Content, `path:"/demos" method:"get"`)
+	assertContains(t, byPath["app/admin/api/demo/v1/demo.go"].Content, `v:"required|max-length:64#名称不能为空|名称最多64个字符"`)
+	assertContains(t, byPath["app/admin/api/demo/v1/demo.go"].Content, `json:"status" d:"1"`)
+	assertContains(t, byPath["web/src/views/system/demo/index.vue"].Content, "status: 1,")
+	assertContains(t, byPath["app/admin/internal/controller/generated/demo.go"].Content, `Register(NewDemoV1())`)
+	assertContains(t, byPath["app/admin/internal/controller/generated/demo.go"].Content, `authz.Require(ctx, "demo:list")`)
+	assertContains(t, byPath["app/admin/internal/service/demo/demo.go"].Content, `dao.SysDemo.Ctx(ctx)`)
+	assertContains(t, byPath["app/admin/internal/boot/generated_demo.go"].Content, `RegisterSeeder(seedDemo)`)
+	assertContains(t, byPath["app/admin/internal/boot/generated_demo.go"].Content, `"menu:system:demo"`)
+	assertContains(t, byPath["web/src/api/generated/demo.ts"].Content, `export const demoApi`)
+	assertContains(t, byPath["web/src/views/system/demo/index.vue"].Content, `v-permission="'demo:create'"`)
+
+	if got := byPath["app/admin/internal/boot/generated_demo.go"].Kind; got != GeneratedOwned {
+		t.Fatalf("seed kind = %v, want GeneratedOwned", got)
+	}
+	if got := byPath["app/admin/internal/service/demo/demo.go"].Kind; got != ScaffoldOnce {
+		t.Fatalf("service kind = %v, want ScaffoldOnce", got)
+	}
+	assertAbsent(t, byPath["app/admin/internal/service/demo/demo.go"].Content, "container.")
+	assertAbsent(t, byPath["app/admin/internal/service/demo/demo.go"].Content, "scope.Resource")
+	if _, ok := byPath["app/admin/internal/service/scope/generated_demo.go"]; ok {
+		t.Fatal("a module without dataScope must not register a scope descriptor")
+	}
+}
+
+func assertAbsent(t *testing.T, content []byte, want string) {
+	t.Helper()
+	if strings.Contains(string(content), want) {
+		t.Fatalf("output unexpectedly contains %q:\n%s", want, content)
+	}
+}
+
+func richSpec(t *testing.T) (spec.Spec, schema.Table) {
+	t.Helper()
+	table := schema.Table{
+		Name:    "sys_notice_type",
+		Comment: "通知类型",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "name", DBType: "varchar", Length: 64, Comment: "名称"},
+			{Name: "code", DBType: "varchar", Length: 32, Comment: "编码"},
+			{Name: "phone", DBType: "varchar", Length: 32, Comment: "联系电话", HasDefault: true},
+			{Name: "level", DBType: "varchar", Length: 16, Comment: "级别", HasDefault: true},
+			{Name: "status", DBType: "tinyint", Comment: "状态", HasDefault: true, Default: "1"},
+			{Name: "dept_id", DBType: "bigint", Comment: "部门", HasDefault: true, Default: "0"},
+			{Name: "created_by", DBType: "bigint", Comment: "创建人", HasDefault: true, Default: "0"},
+			{Name: "published_at", DBType: "datetime", Nullable: true},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+	derived, problems := spec.Derive(table, "notice_type")
+	if spec.HasErrors(problems) {
+		t.Fatalf("derive: %+v", problems)
+	}
+	derived.Route = "/notice-types"
+	derived.Menu.Name = "通知类型"
+	derived.Audit = true
+	derived.DataScope = "dept"
+	for i := range derived.Fields {
+		field := &derived.Fields[i]
+		switch field.Column {
+		case "name":
+			field.Required = false
+			field.MaxLength = 32
+		case "phone":
+			field.Mask = "phone"
+		case "level":
+			field.Control = "select"
+			field.Dict = "notice_level"
+			field.Query = "eq"
+		case "dept_id", "created_by":
+			field.List = false
+			field.Form = false
+		case "published_at":
+			field.Query = "between"
+		}
+	}
+	return derived, table
+}
+
+func TestFilesForRichSpec(t *testing.T) {
+	s, table := richSpec(t)
+	files, err := Files(s, table, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if len(files) != 7 {
+		t.Fatalf("files = %d, want 7 (scope descriptor included)", len(files))
+	}
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+
+	scopeFile, ok := byPath["app/admin/internal/service/scope/generated_notice_type.go"]
+	if !ok {
+		t.Fatalf("missing scope descriptor in %v", byPath)
+	}
+	assertContains(t, scopeFile.Content, `registerScope(Resource("notice_type")`)
+	assertContains(t, scopeFile.Content, `directDeptColumn: dao.SysNoticeType.Columns().DeptId`)
+	assertContains(t, scopeFile.Content, `selfColumn:       dao.SysNoticeType.Columns().CreatedBy`)
+	if scopeFile.Kind != GeneratedOwned {
+		t.Fatalf("scope kind = %v, want GeneratedOwned", scopeFile.Kind)
+	}
+
+	service := byPath["app/admin/internal/service/noticetype/noticetype.go"].Content
+	assertContains(t, service, `container.Scope.Apply(ctx, model, scope.Resource("notice_type"))`)
+	assertContains(t, service, `authz.Can(ctx, "sensitive:view")`)
+	assertContains(t, service, `mask.Phone(Phone)`)
+	assertContains(t, service, `container.Audit.RecordFor(ctx, "notice_type", "notice_type.create", id, nil)`)
+	assertContains(t, service, `WhereGTE(dao.SysNoticeType.Columns().PublishedAt`)
+	assertContains(t, service, `PublishedAtStart *time.Time`)
+	assertContains(t, service, `"notice_type.sensitive.view"`)
+	assertContains(t, service, `if input.Phone != ""`)
+	assertContains(t, service, `Data(data).Update()`)
+
+	api := byPath["app/admin/api/noticetype/v1/noticetype.go"].Content
+	assertContains(t, api, `json:"publishedAtStart"`)
+	assertContains(t, api, `json:"phone"`)
+	assertContains(t, api, `v:"max-length:32#名称最多32个字符"`)
+
+	view := byPath["web/src/views/system/notice-type/index.vue"].Content
+	assertContains(t, view, `dictOptions['level']`)
+	assertContains(t, view, `dictLabels['level']`)
+	assertContains(t, view, `dictionary.items(code)`)
+	assertContains(t, view, `type="datetime"`)
+	assertContains(t, view, `filters.publishedAtStart`)
+	assertContains(t, view, `留空保持不变`)
+	assertAbsent(t, view, `form.phone = row.phone`)
+}
+
+func assertContains(t *testing.T, content []byte, want string) {
+	t.Helper()
+	if !strings.Contains(string(content), want) {
+		t.Fatalf("output does not contain %q:\n%s", want, content)
+	}
+}

@@ -5,6 +5,40 @@ import (
 	"testing"
 )
 
+func TestDirectDeptCondition(t *testing.T) {
+	descriptor := resourceScope{
+		table:            "sys_notice_type",
+		selfColumn:       "created_by",
+		directDeptColumn: "dept_id",
+	}
+	condition, args := directDeptCondition(descriptor, &Scope{UserID: 7, DeptIDs: []int64{1, 2}}, "?,?")
+	if want := "sys_notice_type.dept_id IN (?,?)"; condition != want {
+		t.Fatalf("condition = %q, want %q", condition, want)
+	}
+	if len(args) != 0 {
+		t.Fatalf("args = %v, want none without a self grant", args)
+	}
+
+	condition, args = directDeptCondition(descriptor, &Scope{UserID: 7, DeptIDs: []int64{2}, IncludeSelf: true}, "?")
+	if want := "(sys_notice_type.created_by = ? OR sys_notice_type.dept_id IN (?))"; condition != want {
+		t.Fatalf("condition = %q, want %q", condition, want)
+	}
+	if len(args) != 1 || args[0] != int64(7) {
+		t.Fatalf("args = %v, want [7]", args)
+	}
+}
+
+func TestDirectDeptConditionWithoutSelfColumn(t *testing.T) {
+	descriptor := resourceScope{table: "sys_notice_type", directDeptColumn: "dept_id"}
+	condition, args := directDeptCondition(descriptor, &Scope{UserID: 7, DeptIDs: []int64{2}, IncludeSelf: true}, "?")
+	if want := "sys_notice_type.dept_id IN (?)"; condition != want {
+		t.Fatalf("condition = %q, want %q", condition, want)
+	}
+	if len(args) != 0 {
+		t.Fatalf("args = %v, want none without a self column", args)
+	}
+}
+
 func TestUnionRoleGrantsUnionsDepartments(t *testing.T) {
 	got := unionRoleGrants(42,
 		[]roleGrant{

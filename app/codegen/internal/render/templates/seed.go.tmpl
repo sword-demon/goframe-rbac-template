@@ -1,0 +1,65 @@
+package boot
+
+import (
+	"context"
+
+	"github.com/gogf/gf/v2/database/gdb"
+
+	"{{.ImportPrefix}}/app/admin/internal/dao"
+	"{{.ImportPrefix}}/app/admin/internal/model/entity"
+)
+
+func init() {
+	RegisterSeeder(seed{{.GoName}})
+}
+
+func seed{{.GoName}}(ctx context.Context, _ gdb.TX) error {
+	var parent entity.SysPermission
+	if err := dao.SysPermission.Ctx(ctx).
+		Where(dao.SysPermission.Columns().Code, "{{.MenuParent}}").
+		Scan(&parent); err != nil {
+		return err
+	}
+	sort := {{.MenuSort}}
+	if sort == 0 {
+		var last entity.SysPermission
+		if err := dao.SysPermission.Ctx(ctx).
+			Where(dao.SysPermission.Columns().ParentId, parent.Id).
+			OrderDesc(dao.SysPermission.Columns().Sort).
+			Limit(1).
+			Scan(&last); err != nil {
+			return err
+		}
+		sort = last.Sort + 1
+	}
+	menuID, err := ensurePermission(ctx, permissionSeed{
+		Code:      "{{.MenuCode}}",
+		Type:      "menu",
+		Name:      "{{.MenuName}}",
+		Path:      "{{.MenuPath}}",
+		Component: "{{.Component}}",
+		Icon:      "{{.MenuIcon}}",
+		Sort:      sort,
+		Visible:   1,
+		Parent:    parent.Id,
+	})
+	if err != nil {
+		return err
+	}
+	actions := []struct {
+		code string
+		name string
+	}{
+{{- range .Actions}}
+		{code: "{{.Code}}", name: "{{.Name}}"},
+{{- end}}
+	}
+	for i, action := range actions {
+		if _, err = ensurePermission(ctx, permissionSeed{
+			Code: action.code, Type: "button", Name: action.name, Sort: i + 1, Visible: 0, Parent: menuID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

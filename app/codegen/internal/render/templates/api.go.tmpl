@@ -1,0 +1,60 @@
+package v1
+
+import "github.com/gogf/gf/v2/frame/g"
+
+type Item struct {
+	Id int64 `json:"id"`
+{{- range .ItemFields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- if .HasCreatedAt}}
+	CreatedAt string `json:"createdAt"`
+{{- end}}
+}
+
+type ListReq struct {
+	g.Meta `path:"{{.Route}}" method:"get" tags:"{{.GoName}}" summary:"{{.MenuName}}列表"`
+{{- range .QueryFields}}
+{{- if .Between}}
+	{{.StartName}} string `json:"{{.StartJSON}}"`
+	{{.EndName}} string `json:"{{.EndJSON}}"`
+{{- else}}
+	{{.GoName}} {{.QueryGoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- end}}
+	Page     int `json:"page" d:"1"`
+	PageSize int `json:"pageSize" d:"20"`
+}
+
+type ListRes struct {
+	Total int    `json:"total"`
+	List  []Item `json:"list"`
+}
+
+type CreateReq struct {
+	g.Meta `path:"{{.Route}}" method:"post" tags:"{{.GoName}}" summary:"新增{{.MenuName}}"`
+{{- range .FormFields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
+{{- end}}
+}
+
+type CreateRes struct {
+	Id int64 `json:"id"`
+}
+
+type UpdateReq struct {
+	g.Meta `path:"{{.Route}}/{id}" method:"put" tags:"{{.GoName}}" summary:"编辑{{.MenuName}}"`
+	Id     int64 `json:"id"`
+{{- range .FormFields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
+{{- end}}
+}
+
+type UpdateRes struct{}
+
+type DeleteReq struct {
+	g.Meta `path:"{{.Route}}/{id}" method:"delete" tags:"{{.GoName}}" summary:"删除{{.MenuName}}"`
+	Id     int64 `json:"id"`
+}
+
+type DeleteRes struct{}
