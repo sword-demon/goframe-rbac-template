@@ -14,6 +14,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/generate"
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/introspect"
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/project"
+	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/schema"
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/spec"
 )
 
@@ -50,16 +51,25 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	rootFlag := fs.String("root", "", "仓库根目录，默认向上查找 go.mod")
 	dsnFlag := fs.String("dsn", "", "数据库链接，默认 DATABASE_DSN 或 manifest/config")
 	dryRun := fs.Bool("dry-run", false, "只打印规格，不写文件")
+	refresh := fs.Bool("refresh", false, "合并活表的新列，保留已有设置")
+	dropColumns := fs.Bool("drop-columns", false, "配合 --refresh：删除表中已不存在的字段")
 	fs.Bool("yes", false, "接受推断结果（非交互）")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *tableName == "" {
-		fmt.Fprintln(stderr, "init 需要 --table")
-		return 2
-	}
-	if *module == "" {
-		*module = spec.ModuleFromTable(*tableName)
+	if *refresh {
+		if *module == "" {
+			fmt.Fprintln(stderr, "init --refresh 需要 --module")
+			return 2
+		}
+	} else {
+		if *tableName == "" {
+			fmt.Fprintln(stderr, "init 需要 --table")
+			return 2
+		}
+		if *module == "" {
+			*module = spec.ModuleFromTable(*tableName)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
@@ -70,10 +80,30 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	}
 	defer db.Close()
 
+	if *dropColumns && !*refresh {
+		fmt.Fprintln(stderr, "--drop-columns 只能与 --refresh 一起使用")
+		return 2
+	}
+	path := spec.Path(root, *module)
+	if *refresh {
+		loaded, err := spec.Load(path)
+		if err != nil {
+			fmt.Fprintf(stderr, "读取规格 %s: %v\n", path, err)
+			return 1
+		}
+		if *tableName != "" && *tableName != loaded.Table {
+			fmt.Fprintf(stderr, "规格 %s 描述的是 %s，与 --table %s 不一致\n", path, loaded.Table, *tableName)
+			return 2
+		}
+		*tableName = loaded.Table
+	}
 	table, err := introspect.NewMySQL(db).Table(ctx, *tableName)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if *refresh {
+		return refreshSpec(path, table, *module, *dropColumns, *dryRun, stdout, stderr)
 	}
 	derived, _ := spec.Derive(table, *module)
 	problems := spec.Validate(derived, table)
@@ -83,9 +113,8 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	path := spec.Path(root, *module)
 	if _, err = os.Stat(path); err == nil {
-		fmt.Fprintf(stderr, "规格已存在：%s；请直接编辑，或使用后续票的 --refresh\n", path)
+		fmt.Fprintf(stderr, "规格已存在：%s；直接编辑，或用 init --refresh 合并表变化\n", path)
 		return 1
 	} else if !os.IsNotExist(err) {
 		fmt.Fprintln(stderr, err)
@@ -108,13 +137,64 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// refreshSpec merges the live table into an existing spec. Header choices and
+// existing field settings are kept; new columns are appended; dropped columns
+// are reported and only removed with --drop-columns.
+func refreshSpec(path string, table schema.Table, module string, dropColumns, dryRun bool, stdout, stderr io.Writer) int {
+	current, err := spec.Load(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "读取规格 %s: %v\n", path, err)
+		return 1
+	}
+	if current.Module != module || current.Table != table.Name {
+		fmt.Fprintf(stderr, "规格 %s 描述的是 %s/%s，与 %s 不一致\n", path, current.Module, current.Table, table.Name)
+		return 1
+	}
+	merged, changes := spec.Merge(current, table, dropColumns)
+	for _, change := range changes {
+		switch {
+		case change.Added:
+			fmt.Fprintf(stdout, "add   %s\n", change.Column)
+		case dropColumns:
+			fmt.Fprintf(stdout, "drop  %s\n", change.Column)
+		default:
+			fmt.Fprintf(stdout, "keep  %s（表已删列；确认后加 --drop-columns）\n", change.Column)
+		}
+	}
+	if len(changes) == 0 {
+		fmt.Fprintln(stdout, "规格已是最新")
+		return 0
+	}
+	problems := spec.Validate(merged, table)
+	spec.PrintProblems(stdout, problems)
+	if spec.HasFatal(problems) {
+		fmt.Fprintln(stderr, "合并结果未通过校验，未写入规格")
+		return 1
+	}
+	data, err := spec.Marshal(merged)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "%s", data)
+	if dryRun {
+		return 0
+	}
+	if err = spec.Save(path, merged); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "规格已更新 %s\n", path)
+	return 0
+}
+
 func runGenerate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	module := fs.String("module", "", "模块码")
 	rootFlag := fs.String("root", "", "仓库根目录，默认向上查找 go.mod")
 	dsnFlag := fs.String("dsn", "", "数据库链接，默认 DATABASE_DSN 或 manifest/config")
-	force := fs.Bool("force", false, "覆盖脚手架一次的产物")
+	force := fs.Bool("force", false, "覆盖脚手架一次的产物，并跳过未合并的漂移")
 	dryRun := fs.Bool("dry-run", false, "只打印产物，不写文件")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -227,11 +307,13 @@ func usage(out io.Writer) {
 
 命令:
   init      从已存在的表推断规格，写入 app/admin/manifest/codegen/<module>.yaml
-  generate  按规格生成 Go/Vue/菜单种子
-  validate  校验规格与活表
+            --refresh 合并表的新列并保留已有设置；--drop-columns 显式删除已删列
+  generate  按规格生成 Go/Vue/菜单种子；漂移未合并时拒绝，--force 跳过
+  validate  校验规格与活表，报告漂移
 
 示例:
   go run ./app/codegen init --table sys_demo --module demo
+  go run ./app/codegen init --refresh --module demo
   go run ./app/codegen generate --module demo
   go run ./app/codegen validate --module demo
 `)

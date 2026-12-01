@@ -32,7 +32,7 @@ func Derive(table schema.Table, module string) (Spec, []Problem) {
 	}
 
 	for _, column := range table.Columns {
-		if hiddenColumn(column) {
+		if hiddenColumn(column) || infrastructureColumn(column) {
 			continue
 		}
 		kind := schema.KindOf(column.DBType)
@@ -98,6 +98,17 @@ func hiddenColumn(column schema.Column) bool {
 		return true
 	}
 	return column.Primary && column.AutoIncrement
+}
+
+// infrastructureColumn reports columns the generator reads from the table
+// itself for data scope and audit. They need no spec entry; a spec may still
+// declare one when the screen should expose it.
+func infrastructureColumn(column schema.Column) bool {
+	switch column.Name {
+	case "dept_id", "created_by":
+		return true
+	}
+	return false
 }
 
 func isLongText(dbType string) bool {

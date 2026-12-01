@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/schema"
@@ -13,6 +14,65 @@ func TestValidateDerivedSpec(t *testing.T) {
 	}
 	if got := Validate(derived, demoTable()); HasErrors(got) {
 		t.Fatalf("validate problems = %+v, want none", got)
+	}
+}
+
+func TestValidateReportsDrift(t *testing.T) {
+	derived, _ := Derive(demoTable(), "demo")
+	table := demoTable()
+	table.Columns = append(table.Columns, schema.Column{Name: "phone", DBType: "varchar", Length: 32})
+	table.Columns = slicesWithout(table.Columns, "remark")
+
+	problems := Validate(derived, table)
+	if !HasErrors(problems) {
+		t.Fatal("drift should block an unforced generate")
+	}
+	if HasFatal(problems) {
+		t.Fatal("drift alone must not be fatal, so --force can proceed")
+	}
+	drifted := make(map[string]string)
+	for _, problem := range problems {
+		if problem.Drift {
+			drifted[problem.Field] = problem.Message
+		}
+	}
+	if _, ok := drifted["phone"]; !ok {
+		t.Fatalf("added column was not reported: %+v", problems)
+	}
+	if _, ok := drifted["remark"]; !ok {
+		t.Fatalf("dropped column was not reported: %+v", problems)
+	}
+}
+
+func TestValidateReportsMissingIDPrimaryKey(t *testing.T) {
+	table := demoTable()
+	for i := range table.Columns {
+		if table.Columns[i].Name == "id" {
+			table.Columns[i].Primary = false
+		}
+	}
+	derived, _ := Derive(table, "demo")
+	problems := Validate(derived, table)
+	if !HasFatal(problems) {
+		t.Fatalf("missing id primary key must be fatal: %+v", problems)
+	}
+	found := false
+	for _, problem := range problems {
+		if strings.Contains(problem.Message, "缺少名为 id 的主键") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("problems = %+v, want a readable missing-id message", problems)
+	}
+}
+
+func TestValidateReportsBrokenSpecAsFatal(t *testing.T) {
+	derived, _ := Derive(demoTable(), "demo")
+	derived.Route = "demos"
+	problems := Validate(derived, demoTable())
+	if !HasFatal(problems) {
+		t.Fatalf("a broken route must stay fatal: %+v", problems)
 	}
 }
 

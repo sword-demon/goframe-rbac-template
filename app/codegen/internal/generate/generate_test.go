@@ -173,6 +173,85 @@ func TestGenerateRejectsInvalidSpec(t *testing.T) {
 	}
 }
 
+func TestGenerateSecondRunIsNoOp(t *testing.T) {
+	root, loader := setup(t, nil)
+	var out bytes.Buffer
+	if _, err := Generate(context.Background(), loader, root, "demo", false, false, &out); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Generate(context.Background(), loader, root, "demo", false, false, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Written) != 0 {
+		t.Fatalf("written = %v, want nothing on an unchanged second run", result.Written)
+	}
+	if len(result.Skipped) != 4 {
+		t.Fatalf("skipped = %v, want the four scaffold files", result.Skipped)
+	}
+	if len(result.Unchanged) != 2 {
+		t.Fatalf("unchanged = %v, want the two generator-owned files", result.Unchanged)
+	}
+}
+
+func TestGenerateRejectsDriftUnlessForced(t *testing.T) {
+	root, loader := setup(t, nil)
+	loader.table.Columns = append(loader.table.Columns,
+		schema.Column{Name: "phone", DBType: "varchar", Length: 32, Comment: "电话"},
+	)
+	var out bytes.Buffer
+
+	if _, err := Generate(context.Background(), loader, root, "demo", false, false, &out); err == nil {
+		t.Fatal("unmerged drift should block generation")
+	}
+	servicePath := filepath.Join(root, "app/admin/internal/service/demo/demo.go")
+	if _, err := os.Stat(servicePath); !os.IsNotExist(err) {
+		t.Fatalf("drift wrote %s", servicePath)
+	}
+
+	out.Reset()
+	result, err := Generate(context.Background(), loader, root, "demo", true, false, &out)
+	if err != nil {
+		t.Fatalf("--force should proceed past drift: %v\n%s", err, out.String())
+	}
+	if len(result.Written) != 6 {
+		t.Fatalf("written = %v, want six files", result.Written)
+	}
+	if !strings.Contains(out.String(), "存在未合并的漂移") {
+		t.Fatalf("output = %s, want the drift warning", out.String())
+	}
+}
+
+func TestGenerateUsesOverrideTemplate(t *testing.T) {
+	root, loader := setup(t, nil)
+	overrideDir := filepath.Join(root, "app", "codegen", "overrides")
+	if err := os.MkdirAll(overrideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	override := "// custom api template\npackage v1\n"
+	if err := os.WriteFile(filepath.Join(overrideDir, "api.go.tmpl"), []byte(override), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if _, err := Generate(context.Background(), loader, root, "demo", false, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	apiPath := filepath.Join(root, "app/admin/api/demo/v1/demo.go")
+	content, err := os.ReadFile(apiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != override {
+		t.Fatalf("api = %q, want the override template output", content)
+	}
+	controllerPath := filepath.Join(root, "app/admin/internal/controller/generated/demo.go")
+	if _, err = os.Stat(controllerPath); err != nil {
+		t.Fatalf("non-overridden template should still render: %v", err)
+	}
+}
+
 type recordingRunner struct {
 	calls []string
 }

@@ -8,7 +8,9 @@ import (
 	"embed"
 	"fmt"
 	"go/format"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/template"
@@ -47,6 +49,13 @@ type outputFile struct {
 // Files renders every artifact for a module. importPrefix is the module path
 // from go.mod, used in generated Go imports.
 func Files(s spec.Spec, table schema.Table, importPrefix string) ([]File, error) {
+	return FilesWithOverrides(s, table, importPrefix, "")
+}
+
+// FilesWithOverrides is Files plus a template override directory. A file in
+// overrideDir whose base name matches a built-in template replaces it, so a
+// team can pin its own style without editing the generator.
+func FilesWithOverrides(s spec.Spec, table schema.Table, importPrefix, overrideDir string) ([]File, error) {
 	model, err := buildModel(s, table, importPrefix)
 	if err != nil {
 		return nil, err
@@ -54,6 +63,16 @@ func Files(s spec.Spec, table schema.Table, importPrefix string) ([]File, error)
 	parsed, err := template.New("").ParseFS(templates, "templates/*.tmpl")
 	if err != nil {
 		return nil, err
+	}
+	if overrideDir != "" {
+		if _, statErr := os.Stat(overrideDir); statErr == nil {
+			parsed, err = parsed.ParseGlob(filepath.Join(overrideDir, "*.tmpl"))
+			if err != nil {
+				return nil, fmt.Errorf("解析模板覆盖目录 %s: %w", overrideDir, err)
+			}
+		} else if !os.IsNotExist(statErr) {
+			return nil, statErr
+		}
 	}
 
 	outputs := []outputFile{

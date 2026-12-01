@@ -3,6 +3,7 @@
 package generate
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -24,8 +25,9 @@ type TableLoader interface {
 
 // Result records what a generation run did.
 type Result struct {
-	Written []string
-	Skipped []string
+	Written   []string
+	Skipped   []string
+	Unchanged []string
 }
 
 // Generate renders one module and applies the scaffold-once / generator-owned
@@ -43,14 +45,20 @@ func Generate(ctx context.Context, loader TableLoader, root, module string, forc
 	}
 	problems := spec.Validate(loaded, table)
 	spec.PrintProblems(out, problems)
-	if spec.HasErrors(problems) {
+	if spec.HasFatal(problems) {
 		return Result{}, fmt.Errorf("规格校验失败，未写入任何文件")
+	}
+	if spec.HasErrors(problems) {
+		if !force {
+			return Result{}, fmt.Errorf("规格与活表漂移，未写入任何文件；运行 init --refresh 合并，或用 --force 跳过")
+		}
+		fmt.Fprintln(out, "warn  存在未合并的漂移，按 --force 继续生成")
 	}
 	prefix, err := project.ImportPrefix(root)
 	if err != nil {
 		return Result{}, err
 	}
-	files, err := render.Files(loaded, table, prefix)
+	files, err := render.FilesWithOverrides(loaded, table, prefix, filepath.Join(root, "app", "codegen", "overrides"))
 	if err != nil {
 		return Result{}, err
 	}
@@ -77,6 +85,16 @@ func Write(root string, files []render.File, force, dryRun bool, out io.Writer) 
 			fmt.Fprintf(out, "--- %s\n%s\n", file.Path, file.Content)
 			result.Written = append(result.Written, file.Path)
 			continue
+		}
+		if exists {
+			current, readErr := os.ReadFile(target)
+			if readErr != nil {
+				return result, readErr
+			}
+			if bytes.Equal(current, file.Content) {
+				result.Unchanged = append(result.Unchanged, file.Path)
+				continue
+			}
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return result, err

@@ -37,6 +37,10 @@ go run ./app/codegen generate --module notice_type --force
 
 # 3. 校验规格与活表是否漂移
 go run ./app/codegen validate --module notice_type
+
+# 4. 表结构变了：合并新列（保留已有设置），确认删列后显式删除
+go run ./app/codegen init --refresh --module notice_type
+go run ./app/codegen init --refresh --drop-columns --module notice_type
 ```
 
 `generate` 发现 `app/admin/internal/dao/<table>.go` 缺失时调用 `gf gen dao`；`gf` 不可用则报错并给出命令。生成后自动跑 `gofmt` 与 `go build ./app/admin/...`，前端只打印 `npm run check` 提示。
@@ -143,6 +147,24 @@ fields:
 
 「生成器拥有」的文件不要手改 —— 改动会在下次生成时丢失；要改行为就改规格或模板。
 
+重生成是幂等的：规格没变时第二次 `generate` 不写任何文件（脚手架一次的文件走 skip，生成器拥有的文件内容相同即跳过），`--dry-run` 一个文件也不写。
+
+## 漂移与刷新
+
+`validate` 逐列比较规格与活表：
+
+- 表新增列 → `drift` 级问题，`generate` 拒绝写入，提示 `init --refresh`。
+- 规格里仍有表中已删的列 → `drift` 级问题，`generate` 同样拒绝。
+- 漂移不是致命错误：`generate --force` 打印警告后继续，用于临时绕过；正常流程先刷新规格。
+- 版本、模块、路由、权限等硬错误任何情况下都阻止生成，`--force` 也不例外。
+
+`init --refresh --module <m>` 重新读取活表并合并：
+
+- 保留现有字段的全部设置（label、control、maxLength、list/form/query、dict、mask）和头部选择（route、menu、permissions、dataScope、audit）。
+- 新列按表顺序追加为推导字段，打印 `add <col>`。
+- 表已删的列默认保留并打印 `keep <col>（表已删列；确认后加 --drop-columns）`，绝不静默移除；确认后 `--refresh --drop-columns` 删除并打印 `drop <col>`。
+- `--refresh` 需要 `--module`（表名从规格读取）；`--drop-columns` 单独使用会报错。加 `--dry-run` 只打印合并结果不写文件。
+
 ## 扩展点（一次性改造）
 
 - **路由**：`cmd.go` 里加一行 `generated.Bind(group)`；生成模块通过 `init` 收集。生成模块是叶子模块，controller 自行构造 service，不改 `container.go`。
@@ -160,7 +182,7 @@ fields:
 ## 模板
 
 - Go `text/template` + `go:embed`，每个产物一个命名模板。
-- 覆盖：`app/codegen/overrides/` 放同名文件即可替换，不需要改代码。
+- 覆盖：`app/codegen/overrides/` 放同名文件（如 `api.go.tmpl`）即可替换内置模板，不需要改代码；目录不存在时忽略，模板解析失败则整次生成报错不写文件。
 - 代码内维护「模板名 → 输出路径」映射；分类（脚手架一次 / 生成器拥有）写在模板元数据里。
 
 ## 类型映射

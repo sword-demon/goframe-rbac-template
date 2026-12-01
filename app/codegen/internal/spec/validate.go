@@ -11,11 +11,14 @@ import (
 )
 
 // Problem is one validation finding. Warnings are printed but do not block
-// generation; errors do.
+// generation; errors do, unless they are drift and the caller forced the run.
 type Problem struct {
 	Field   string
 	Message string
 	Warning bool
+	// Drift marks a difference between the spec and the live table. Drift is
+	// resolved by init --refresh; generate --force may proceed past it.
+	Drift bool
 }
 
 // HasErrors reports whether any finding blocks generation.
@@ -28,12 +31,26 @@ func HasErrors(problems []Problem) bool {
 	return false
 }
 
+// HasFatal reports whether any non-drift error blocks generation. A forced
+// generate may continue past drift but never past a broken spec.
+func HasFatal(problems []Problem) bool {
+	for _, problem := range problems {
+		if !problem.Warning && !problem.Drift {
+			return true
+		}
+	}
+	return false
+}
+
 // PrintProblems writes findings in the CLI's stable one-line-per-finding form.
 func PrintProblems(out io.Writer, problems []Problem) {
 	for _, problem := range problems {
 		level := "error"
-		if problem.Warning {
+		switch {
+		case problem.Warning:
 			level = "warn "
+		case problem.Drift:
+			level = "drift"
 		}
 		if problem.Field != "" {
 			fmt.Fprintf(out, "%s %s: %s\n", level, problem.Field, problem.Message)
@@ -60,6 +77,9 @@ func Validate(s Spec, table schema.Table) []Problem {
 	var problems []Problem
 	add := func(field, message string) {
 		problems = append(problems, Problem{Field: field, Message: message})
+	}
+	drift := func(field, message string) {
+		problems = append(problems, Problem{Field: field, Message: message, Drift: true})
 	}
 	warn := func(field, message string) {
 		problems = append(problems, Problem{Field: field, Message: message, Warning: true})
@@ -113,7 +133,7 @@ func Validate(s Spec, table schema.Table) []Problem {
 
 		column, exists := table.Column(field.Column)
 		if !exists {
-			add(field.Column, fmt.Sprintf("字段 %s 不在表 %s 中", field.Column, table.Name))
+			drift(field.Column, fmt.Sprintf("字段 %s 不在表 %s 中（表已删列；确认后删除该字段，或运行 init --refresh --drop-columns）", field.Column, table.Name))
 			continue
 		}
 		if hiddenColumn(column) {
@@ -168,6 +188,14 @@ func Validate(s Spec, table schema.Table) []Problem {
 	}
 	if len(s.Fields) == 0 {
 		add("", "规格至少需要一个字段")
+	}
+	for _, column := range table.Columns {
+		if hiddenColumn(column) || infrastructureColumn(column) {
+			continue
+		}
+		if _, ok := seen[column.Name]; !ok {
+			drift(column.Name, fmt.Sprintf("表新增列 %s 未被规格覆盖；运行 init --refresh 合并", column.Name))
+		}
 	}
 	return problems
 }
