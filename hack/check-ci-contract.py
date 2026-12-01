@@ -3,7 +3,14 @@
 
 These assertions cover properties that cannot be observed from a unit test:
 secrets must come from the GitHub secret store, failure output must not dump
-tokens, and the smoke run must exercise the migration rollback path.
+tokens, the smoke run must exercise the migration rollback path, and both
+supported dialects must be covered by the CI matrix on every push.
+
+The workflow is read as text rather than through a YAML parser on purpose: the
+script has to run on a bare `python3` (no PyYAML) both locally and in the
+`backend` job, which is the only job that guarantees nothing else is installed.
+Assertions are scoped to a single job block by indentation so a match in an
+unrelated job cannot satisfy them.
 """
 
 from __future__ import annotations
@@ -15,7 +22,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 SMOKE = ROOT / "hack/smoke-compose.sh"
+COVERAGE = ROOT / "hack/test-coverage.sh"
+COVERAGE_GATE = ROOT / "hack/check-coverage.sh"
 COMPOSE = ROOT / "docker-compose.yml"
+COMPOSE_POSTGRES = ROOT / "docker-compose.postgres.yml"
+
+DIALECTS = ("mysql", "postgres")
 
 failures: list[str] = []
 
@@ -31,19 +43,174 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def main() -> int:
-    workflow = read(WORKFLOW)
-    smoke = read(SMOKE)
-    compose = read(COMPOSE)
+def strip_comments(text: str) -> str:
+    """Drop full-line `#` comments so prose cannot satisfy an assertion.
 
-    for match in re.finditer(
-        r"ADMIN_INITIAL_PASSWORD:\s*\"?([^\"\n]*)", workflow
-    ):
+    Every check below runs against code only: a comment that happens to mention
+    `SMOKE_DB=postgres` or the overlay file must not keep the contract green
+    when the executable line is gone.
+    """
+    return "\n".join(
+        line for line in text.splitlines() if not re.match(r"^\s*#", line)
+    )
+
+
+def job_block(workflow: str, job: str) -> str:
+    """Return the text of one top-level job, up to the next top-level key."""
+    lines = workflow.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if re.fullmatch(rf"  {re.escape(job)}:\s*", line):
+            start = index
+            break
+    if start is None:
+        fail(f"ci.yml has no `{job}` job")
+        return ""
+    block = [lines[start]]
+    for line in lines[start + 1 :]:
+        if re.match(r"^  [A-Za-z0-9_.-]+:\s*$", line):
+            break
+        block.append(line)
+    return "\n".join(block)
+
+
+def matrix_values(block: str) -> list[str]:
+    """Collect the `db:`/`dialect:` matrix values of a job block."""
+    values: list[str] = []
+    for match in re.finditer(r"^\s+-\s+(?:db|dialect):\s*([A-Za-z0-9_-]+)\s*$", block, re.MULTILINE):
+        values.append(match.group(1))
+    for match in re.finditer(r"^\s+(?:db|dialect):\s*\[([^\]]*)\]\s*$", block, re.MULTILINE):
+        values.extend(item.strip() for item in match.group(1).split(",") if item.strip())
+    return values
+
+
+def dsn_for(block: str, dialect: str) -> str:
+    """Return the `database_dsn` a matrix leg injects, or "" when absent."""
+    lines = block.splitlines()
+    for index, line in enumerate(lines):
+        if not re.match(rf"^\s+-\s+dialect:\s*{re.escape(dialect)}\s*$", line):
+            continue
+        indent = len(line) - len(line.lstrip())
+        for entry in lines[index + 1 :]:
+            stripped = entry.strip()
+            if stripped and len(entry) - len(entry.lstrip()) <= indent:
+                break
+            found = re.match(r"^\s*database_dsn:\s*\"?([^\"\n]*)\"?\s*$", entry)
+            if found:
+                return found.group(1).strip()
+        break
+    return ""
+
+
+def main() -> int:
+    workflow = strip_comments(read(WORKFLOW))
+    smoke = strip_comments(read(SMOKE))
+    coverage = strip_comments(read(COVERAGE))
+    coverage_gate = strip_comments(read(COVERAGE_GATE))
+    compose = strip_comments(read(COMPOSE))
+
+    # --- secrets -----------------------------------------------------------
+    for match in re.finditer(r"ADMIN_INITIAL_PASSWORD:\s*\"?([^\"\n]*)", workflow):
         value = match.group(1).strip()
         if "${{ secrets." not in value:
             fail("ci.yml must read ADMIN_INITIAL_PASSWORD from secrets")
         break
+    else:
+        fail("ci.yml never sets ADMIN_INITIAL_PASSWORD; the smoke stack cannot seed an admin")
 
+    # --- backend job -------------------------------------------------------
+    backend = job_block(workflow, "backend")
+    if "python3 hack/check-migration-parity.py" not in backend:
+        fail("ci.yml backend job must run python3 hack/check-migration-parity.py")
+
+    # --- integration matrix ------------------------------------------------
+    integration = job_block(workflow, "integration")
+    legs = matrix_values(integration)
+    for dialect in DIALECTS:
+        if dialect not in legs:
+            fail(f"ci.yml integration job must have a {dialect} matrix leg, saw {legs or 'none'}")
+    if "matrix." not in integration:
+        fail("ci.yml integration job must read its settings from the matrix")
+    if "TEST_DATABASE_DSN: ${{ matrix.database_dsn }}" not in integration:
+        fail("ci.yml integration job must inject TEST_DATABASE_DSN from the matrix leg")
+    if "bash hack/test-coverage.sh" not in integration:
+        fail("ci.yml integration job must run bash hack/test-coverage.sh (coverage gate)")
+
+    mysql_dsn = dsn_for(integration, "mysql")
+    if not mysql_dsn.startswith("mysql:"):
+        fail(f"ci.yml mysql integration leg must inject a mysql: DSN, got {mysql_dsn!r}")
+    elif not re.search(r"@tcp\([^)]+:\d+\)", mysql_dsn):
+        fail(f"ci.yml mysql integration leg must use tcp(host:port) in its DSN, got {mysql_dsn!r}")
+
+    postgres_dsn = dsn_for(integration, "postgres")
+    if not postgres_dsn.startswith("pgsql:"):
+        fail(f"ci.yml postgres integration leg must inject a pgsql: DSN, got {postgres_dsn!r}")
+    else:
+        link = re.search(r"@tcp\([^)]+:\d+\)/([^?]*)(?:\?(\S*))?", postgres_dsn)
+        if not link:
+            fail(f"ci.yml postgres DSN must look like pgsql:user:pass@tcp(host:port)/db, got {postgres_dsn!r}")
+        else:
+            # The harness only creates an it_* schema, so the DSN has to point at
+            # a database that already exists and that the role can create
+            # schemas (and the citext extension) in.
+            if not link.group(1):
+                fail(
+                    "ci.yml postgres integration DSN must name an existing database "
+                    f"(the harness only creates a schema), got {postgres_dsn!r}"
+                )
+            if "sslmode=disable" not in (link.group(2) or ""):
+                fail(f"ci.yml postgres integration DSN must set sslmode=disable, got {postgres_dsn!r}")
+
+    for dialect in DIALECTS:
+        if dialect not in integration:
+            fail(f"ci.yml integration job never mentions {dialect}")
+
+    # Both legs must take the DSN from their matrix entry; a literal would mean
+    # one dialect silently reuses the other's server.
+    for match in re.finditer(r"TEST_DATABASE_DSN:\s*(\"?[^\"\n]*)", integration):
+        value = match.group(1).strip()
+        if "matrix." not in value:
+            fail(f"ci.yml integration job must take TEST_DATABASE_DSN from the matrix, got {value!r}")
+    if re.search(r"^\s+if:\s", integration, re.MULTILINE):
+        fail("ci.yml integration legs must not be conditionally skipped; both dialects always run")
+
+    # The 70 % gate has to be the same script both legs run.
+    if "hack/test-integration.sh" not in coverage:
+        fail("hack/test-coverage.sh must run the integration suite (hack/test-integration.sh)")
+    if "hack/check-coverage.sh" not in coverage:
+        fail("hack/test-coverage.sh must finish with hack/check-coverage.sh")
+    for prefix in ("internal/service/", "internal/service/authz/"):
+        if prefix not in coverage_gate:
+            fail(f"hack/check-coverage.sh must gate {prefix} at 70 %")
+    if not re.search(r'service_minimum="\$\{2:-70\}"', coverage_gate):
+        fail("hack/check-coverage.sh must default the internal/service minimum to 70")
+    if not re.search(r'authz_minimum="\$\{3:-70\}"', coverage_gate):
+        fail("hack/check-coverage.sh must default the internal/service/authz minimum to 70")
+
+    # --- compose-smoke matrix ----------------------------------------------
+    smoke_job = job_block(workflow, "compose-smoke")
+    smoke_legs = matrix_values(smoke_job)
+    for dialect in DIALECTS:
+        if dialect not in smoke_legs:
+            fail(f"ci.yml compose-smoke job must have a {dialect} matrix leg, saw {smoke_legs or 'none'}")
+    if "SMOKE_DB: ${{ matrix.db }}" not in smoke_job:
+        fail("ci.yml compose-smoke job must set SMOKE_DB from the matrix leg")
+    if "bash hack/smoke-compose.sh" not in smoke_job:
+        fail("ci.yml compose-smoke job must run bash hack/smoke-compose.sh")
+    if "if: always()" not in smoke_job or "actions/upload-artifact" not in smoke_job:
+        fail("ci.yml compose-smoke job must upload logs even when the smoke run fails")
+    artifact = re.search(r"name:\s*compose-smoke-logs-\$\{\{\s*matrix\.db\s*\}\}", smoke_job)
+    if not artifact:
+        fail("ci.yml compose-smoke artifacts must be named per dialect (compose-smoke-logs-${{ matrix.db }})")
+    if "SMOKE_LOG_DIR: ${{ runner.temp }}/compose-smoke-logs-${{ matrix.db }}" not in smoke_job:
+        fail("ci.yml compose-smoke legs must write into a per-dialect log directory")
+    log_path = re.search(
+        r"path:\s*\$\{\{\s*runner\.temp\s*\}\}/compose-smoke-logs-\$\{\{\s*matrix\.db\s*\}\}", smoke_job
+    )
+    if not log_path:
+        fail("ci.yml compose-smoke upload path must match the per-dialect log directory")
+
+    # --- smoke script: shared -------------------------------------------------
     if "login_body}" in smoke and "fail \"admin login returned no access token" in smoke:
         fail("smoke must not print the login response body on failure")
 
@@ -62,6 +229,60 @@ def main() -> int:
 
     if "char(97,100,109,105,110)" in smoke:
         fail("smoke should use readable identifiers instead of char() literals")
+
+    # --- smoke script: dialect switch ----------------------------------------
+    if not re.search(r'db="\$\{SMOKE_DB:-mysql\}"', smoke):
+        fail("smoke must default SMOKE_DB to mysql")
+    if not re.search(r"mysql\s*\|\s*postgres\)", smoke):
+        fail("smoke must accept both mysql and postgres as SMOKE_DB values")
+
+    # --- smoke script: PostgreSQL branch -------------------------------------
+    if not re.search(r"compose\+?=\([^)]*-f\s+docker-compose\.postgres\.yml", smoke):
+        fail("smoke must layer the docker-compose.postgres.yml overlay for postgres (-f docker-compose.postgres.yml)")
+    if not COMPOSE_POSTGRES.is_file():
+        fail("docker-compose.postgres.yml overlay is missing")
+    elif "postgres:17-alpine" not in COMPOSE_POSTGRES.read_text(encoding="utf-8"):
+        fail("docker-compose.postgres.yml must run postgres:17-alpine")
+
+    postgres_branches = [
+        line
+        for line in smoke.splitlines()
+        if re.match(r"^\s*postgres\)\s*$", line)
+    ]
+    if len(postgres_branches) < 2:
+        fail(
+            "smoke needs a `postgres)` branch for both row counts and table counts, "
+            f"found {len(postgres_branches)}"
+        )
+
+    if "psql" not in smoke:
+        fail("smoke must query PostgreSQL through psql")
+    for table in ("sys_user", "sys_role", "casbin_rule"):
+        if table not in smoke:
+            fail(f"smoke row-count assertion never checks {table}")
+    if not re.search(r"table_schema\s*=\s*'public'", smoke):
+        fail("smoke must count PostgreSQL tables in the public schema after `migrate down -all`")
+    if "postgres://" not in smoke:
+        fail("smoke must build a postgres:// URL for the explicit migrate down/up run")
+    if "down -all" not in smoke:
+        fail("smoke must run `migrate down -all` for both dialects")
+
+    # --- smoke script: redaction ---------------------------------------------
+    redaction = re.search(r"^redact\(\)\s*\{\n(.*?)^\}", smoke, re.MULTILINE | re.DOTALL)
+    if not redaction:
+        fail("smoke must define a redact() helper")
+    else:
+        body = redaction.group(1)
+        for pattern, description in (
+            (r"\(postgresql\|postgres\|mysql\)://", "postgres:// URLs"),
+            (r"\(mysql\|pgsql\):", "GoFrame mysql:/pgsql: links"),
+            (r"password=", "libpq password= source strings"),
+            (r"accessToken", "access tokens"),
+        ):
+            if not re.search(pattern, body):
+                fail(f"smoke redaction must cover {description}")
+        if "REDACTED" not in body:
+            fail("smoke redaction must replace secrets with a marker")
 
     if failures:
         for message in failures:
