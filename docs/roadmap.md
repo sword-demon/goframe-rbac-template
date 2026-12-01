@@ -32,6 +32,15 @@
 - 不提供 MySQL→PostgreSQL 数据迁移；PG 面向新建或空库（ADR-0020）
 - 验收证据见 [testing.md](testing.md) 的 v1.2 小节
 
+## v1.3: 定时任务调度（规划中）
+
+- 独立 `app/job` 进程负责调度与执行，admin 只提供管理面（ADR-0021）
+- 任务只来自代码注册表，数据库保存调度配置与执行记录（ADR-0022）
+- 执行记录即队列：`FOR UPDATE SKIP LOCKED` 认领并持租约，默认禁止重叠（ADR-0023）
+- 权限码 `job:list` / `job:update` / `job:run`；配置变更与手动触发写审计
+- 前端「系统监控 → 任务调度」页与执行记录页
+- 规格：[`.scratch/rbac-v1.3/spec.md`](../.scratch/rbac-v1.3/spec.md)（草稿待评审）
+
 ## Next
 
 - 待规划
@@ -39,7 +48,6 @@
 ## Later
 
 - 代码生成器
-- 定时任务调度
 - 多租户
 - Oracle、SQL Server、SQLite 适配
 - 数据中台分析能力
