@@ -57,6 +57,17 @@
                 <span v-else class="muted">{{ nextRunHint(row) }}</span>
               </template>
             </el-table-column>
+            <el-table-column label="操作" width="110" fixed="right">
+              <template #default="{ row }">
+                <el-button
+                  v-permission="'job:update'"
+                  link
+                  type="primary"
+                  @click="openEdit(row)"
+                  >编辑</el-button
+                >
+              </template>
+            </el-table-column>
           </el-table>
 
           <el-pagination
@@ -76,6 +87,8 @@
         </el-tab-pane>
       </el-tabs>
     </el-card>
+
+    <JobEditDialog v-model="editing" :job="editingJob" @saved="load" />
   </div>
 </template>
 
@@ -89,6 +102,7 @@ import {
   jobStatusLabel,
   jobStatusTagType,
 } from '../../utils/jobrun'
+import JobEditDialog from './JobEditDialog.vue'
 import JobRuns from './JobRuns.vue'
 
 const tab = ref('jobs')
@@ -97,8 +111,16 @@ const jobs = ref<JobItem[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
+const editing = ref(false)
+const editingJob = ref<JobItem | null>(null)
 
 onMounted(load)
+
+/** Opens the editor on one row; the dialog reloads the list when it saves. */
+function openEdit(row: JobItem) {
+  editingJob.value = row
+  editing.value = true
+}
 
 async function load() {
   loading.value = true

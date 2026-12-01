@@ -20,6 +20,7 @@ import (
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/consts"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/dao"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/model/entity"
+	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/audit"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/refdata"
 	"github.com/sword-demon/goframe-rbac-template/utility/cron"
 )
@@ -69,11 +70,14 @@ type RunQuery struct {
 	PageSize int
 }
 
-// Service reads the scheduler's tables.
-type Service struct{}
+// Service reads the scheduler's tables and writes the configuration an operator may
+// tune (see update.go).
+type Service struct {
+	audit *audit.Service
+}
 
-func New() *Service {
-	return &Service{}
+func New(auditService *audit.Service) *Service {
+	return &Service{audit: auditService}
 }
 
 // List returns a page of registered jobs, ordered by registration.

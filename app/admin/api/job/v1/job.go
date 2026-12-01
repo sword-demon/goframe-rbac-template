@@ -74,3 +74,36 @@ type RunGetReq struct {
 type RunGetRes struct {
 	Run RunItem `json:"run"`
 }
+
+// UpdateReq edits the scheduling configuration of one registered task. The
+// registry still owns the executable body and the permission code of a task; only
+// the columns an operator may tune travel through this request.
+type UpdateReq struct {
+	g.Meta         `path:"/jobs/{id}" method:"put" tags:"Job" summary:"编辑任务调度配置"`
+	Id             int64  `json:"id" v:"required|min:1#任务 ID 不能为空|任务 ID 非法"`
+	CronExpr       string `json:"cronExpr" dc:"5 段 cron（分 时 日 月 周），按 UTC 求值"`
+	Enabled        bool   `json:"enabled" dc:"false 表示停用，调度进程随后不再产生新记录"`
+	TimeoutSeconds int    `json:"timeoutSeconds" dc:"执行超时（秒），10–3600"`
+	OverlapPolicy  string `json:"overlapPolicy" dc:"skip（上次未结束则跳过本次）或 allow"`
+	Remark         string `json:"remark" v:"max-length:255#备注最多255个字符"`
+}
+
+// UpdateRes returns the row in the shape the list uses, so the caller can refresh
+// its table without a second request. An orphaned row keeps `orphaned=true`: the
+// configuration is saved but the scheduler will not execute it until the code
+// registers the task again.
+type UpdateRes struct {
+	Job JobItem `json:"job"`
+}
+
+// PreviewReq asks when an expression would fire, before it is saved. The editor
+// has to show the answer without duplicating the cron rules in JavaScript, so the
+// same parser that validates and runs the stored value answers here too.
+type PreviewReq struct {
+	g.Meta `path:"/jobs/preview" method:"get" tags:"Job" summary:"预览 cron 触发时间"`
+	Cron   string `json:"cron" dc:"5 段 cron 表达式" v:"required#请输入 cron 表达式"`
+}
+
+type PreviewRes struct {
+	NextRuns []string `json:"nextRuns" dc:"接下来三次触发时间（UTC）；表达式合法但五年内不再触发时为空"`
+}

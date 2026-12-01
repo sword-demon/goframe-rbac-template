@@ -128,9 +128,8 @@ export const auditApi = {
 }
 
 /**
- * The scheduler is read-only from the admin's point of view: it lists the
- * configured tasks and their execution history. Editing and manual triggering are
- * separate permissions (job:update, job:run) and not part of this client.
+ * The scheduler's management surface. Reading needs `job:list`, editing needs
+ * `job:update`, and a manual trigger is its own permission (`job:run`).
  */
 export const jobApi = {
   list(params: Record<string, unknown>) {
@@ -141,6 +140,15 @@ export const jobApi = {
   },
   run(id: number) {
     return http.get<never, { run: JobRunItem }>(`/jobs/runs/${id}`)
+  },
+  update(id: number, data: Record<string, unknown>) {
+    return http.put<never, { job: JobItem }>(`/jobs/${id}`, data)
+  },
+  /** Next three triggers of an expression the editor has not saved yet. */
+  preview(cron: string) {
+    return http.get<never, { nextRuns: string[] }>('/jobs/preview', {
+      params: { cron },
+    })
   },
 }
 

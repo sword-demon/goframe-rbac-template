@@ -57,7 +57,7 @@ func Init(ctx context.Context) error {
 	rankSvc := rankService.New(auditService)
 	postSvc := postService.New(auditService)
 	regionSvc := regionService.New()
-	jobSvc := jobService.New()
+	jobSvc := jobService.New(auditService)
 	authz.Init(policyService, auditService)
 
 	Policy = policyService
