@@ -21,34 +21,10 @@ func TestSoftDeleteSchemaUsesIntegerSentinel(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.table, func(t *testing.T) {
-			columns := dbCount(t, `
-				SELECT COUNT(*) FROM information_schema.COLUMNS
-				WHERE TABLE_SCHEMA = DATABASE()
-				  AND TABLE_NAME = ?
-				  AND COLUMN_NAME = 'deleted_at'
-				  AND DATA_TYPE = 'bigint'
-				  AND IS_NULLABLE = 'NO'
-				  AND COLUMN_DEFAULT = '0'`,
-				tc.table,
-			)
-			if columns != 1 {
+			if columns := deletedAtSentinelColumns(t, tc.table); columns != 1 {
 				t.Fatalf("%s.deleted_at must be BIGINT NOT NULL DEFAULT 0, matches = %d", tc.table, columns)
 			}
-
-			indexes := dbCount(t, `
-				SELECT COUNT(*) FROM (
-					SELECT INDEX_NAME
-					FROM information_schema.STATISTICS
-					WHERE TABLE_SCHEMA = DATABASE()
-					  AND TABLE_NAME = ?
-					  AND NON_UNIQUE = 0
-					GROUP BY INDEX_NAME
-					HAVING SUM(COLUMN_NAME = 'deleted_at') = 1
-					   AND SUM(COLUMN_NAME = ?) = 1
-				) AS uk`,
-				tc.table, tc.uniqueColumn,
-			)
-			if indexes != 1 {
+			if indexes := uniqueIndexOnColumns(t, tc.table, tc.uniqueColumn); indexes != 1 {
 				t.Fatalf("%s must have one unique index on (%s, deleted_at), matches = %d", tc.table, tc.uniqueColumn, indexes)
 			}
 		})
@@ -113,9 +89,10 @@ func deleteEntity(t *testing.T, admin *session, path string, id int64, table, id
 	t.Helper()
 	res := admin.do(t, "DELETE", fmt.Sprintf("%s/%d", path, id), nil)
 	expect(t, res, http.StatusOK, "OK")
+	deletedAt := nowUTC().Unix()
 	if got := dbCount(t,
-		fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = ? AND deleted_at BETWEEN UNIX_TIMESTAMP() - 60 AND UNIX_TIMESTAMP() + 60", table, idColumn),
-		id,
+		fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = ? AND deleted_at BETWEEN ? AND ?", table, idColumn),
+		id, deletedAt-60, deletedAt+60,
 	); got != 1 {
 		t.Fatalf("%s id %d deleted_at is not a current Unix timestamp", table, id)
 	}
