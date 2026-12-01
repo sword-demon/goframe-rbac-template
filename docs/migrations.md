@@ -7,10 +7,11 @@
   - PostgreSQL：`app/admin/manifest/sql/postgres/`
 - 命名 `000001_init_schema.up.sql` / `.down.sql`，两目录版本号一一对应；每个迁移必须提供可执行的反向迁移。
 - 执行：
-  - MySQL：`golang-migrate -path app/admin/manifest/sql/mysql -database "$DATABASE_DSN" up`
-  - PostgreSQL：`golang-migrate -path app/admin/manifest/sql/postgres -database "postgres://..." up`（应用 DSN 用 `pgsql:` scheme，migrate CLI 用 `postgres://`）
+  - MySQL：`golang-migrate -path app/admin/manifest/sql/mysql -database "mysql://user:pass@tcp(host:3306)/db" up`
+  - PostgreSQL：`golang-migrate -path app/admin/manifest/sql/postgres -database "postgres://user:pass@host:5432/db?sslmode=disable" up`
+  - 注意两种 DSN 不是同一种拼写：**应用**用 GoFrame link（`mysql:` / `pgsql:` scheme，`tcp(host:port)`），**migrate CLI** 用各自的 URL 形式（`mysql://` / `postgres://`）。两者不要混用。
 - Compose 使用一次性 `migrate` 服务；API 启动时不得自动迁移。
-- CI 校验两目录版本集合一致。
+- CI 用 `python3 hack/check-migration-parity.py` 校验两目录版本集合一致、up/down 成对、PG DDL 类型映射与禁用写法。
 
 ## 类型映射
 
@@ -28,6 +29,7 @@
 | 内联 `KEY` | 独立 `CREATE INDEX` |
 | `ON UPDATE CURRENT_TIMESTAMP` | 无；`updated_at` 由 GoFrame ORM 维护 |
 
+- 上表是**新增 PostgreSQL DDL 时**的写法约束，不表示 MySQL 侧被改写：既有 MySQL 迁移原样保留（包括 `ON UPDATE CURRENT_TIMESTAMP` 与反引号），只有 PostgreSQL 目录按映射书写。PostgreSQL 没有等价的列级 `ON UPDATE`，因此那里的 `updated_at` 完全依赖 GoFrame ORM 在 Insert/Update 时写入——这也是两库行为一致的前提，由集成测试 `TestTimestampsAreSetAndAdvance` 在两库上断言。
 - `created_at` 保留数据库默认值：MySQL `CURRENT_TIMESTAMP`，PostgreSQL `now()`。
 - 标识列改用 `CITEXT`，保持两库相同的大小写不敏感唯一键与登录语义（ADR-0019）；PostgreSQL 的 `000001` 执行 `CREATE EXTENSION IF NOT EXISTS citext`。
 - 软删除仍为 `deleted_at BIGINT NOT NULL DEFAULT 0`，唯一索引包含 `deleted_at`（ADR-0008），两库一致。
@@ -38,7 +40,8 @@
 - 读取 `ADMIN_INITIAL_PASSWORD`，缺失时直接失败；创建管理员、`super_admin` 角色、基础权限、根部门与 Casbin 策略。
 - 已存在的数据不覆盖；管理员已存在时不重置密码。
 - v1.1 起种子同时写入基础数据：菜单与动作权限、`audit.retentionDays` 与 `system.name` 参数、`notice_type` 字典、示例职级/岗位，以及省市区三级行政区划。
-- v1.2 起区划数据改为内嵌 CSV（`internal/boot/seeddata/regions.csv`），由 Go 读取后按方言 upsert：PostgreSQL `ON CONFLICT (code) DO NOTHING`，MySQL `ON DUPLICATE KEY UPDATE code = code`。`hack/gen-regions.py` 生成 CSV，`seeddata_test.go` 校验行数、省份数与父子完整性。
+- v1.2 起区划数据改为内嵌 CSV（`internal/boot/seeddata/regions.csv`，单一数据源，`//go:embed` 进二进制），由 Go 读取后按方言 upsert：PostgreSQL `ON CONFLICT (code) DO NOTHING`，MySQL `ON DUPLICATE KEY UPDATE code = code`。`hack/gen-regions.py` 生成 CSV，`seeddata_test.go` 校验行数（3347）、省份数（31）与父子完整性。
+- 两库的种子行数一致（两次执行后稳定）：`sys_dict_type` 1、`sys_dict_item` 2、`sys_rank` 3、`sys_post` 2、`sys_region` 3347、管理员 1、`super_admin` 1、Casbin 策略 1。
 - Compose 使用一次性 `seed` 服务，顺序为 `migrate -> seed -> api`。
 
 ## v1.1 迁移
@@ -52,9 +55,11 @@
 
 ## v1.2 迁移
 
-- 现有 `000001`–`000006` 原样移入 `manifest/sql/mysql/`；`manifest/sql/postgres/` 提供同版本号的 PostgreSQL 对应迁移。
-- 文件移动不影响已部署 MySQL 库的 `schema_migrations` 记录。
-- 两库都验证 `up` → `down -all` → `up`。
+- 现有 `000001`–`000006` 原样移入 `manifest/sql/mysql/`（git 记录为 `R100` 纯重命名，内容未变）；`manifest/sql/postgres/` 提供同版本号的 PostgreSQL 对应迁移。
+- 文件移动不影响已部署 MySQL 库的 `schema_migrations` 记录：golang-migrate 只按版本号记账。实测旧布局应用后记录为 `6,0`，改用新路径再 `migrate up` 输出 `no change`。
+- PostgreSQL 的 `000001` 首行执行 `CREATE EXTENSION IF NOT EXISTS citext`，后续迁移的标识列依赖它；恢复到一个空库时该语句会重新建好扩展。
+- 两库都验证 `up` → `down -all` → `up`（由 `hack/smoke-compose.sh` 覆盖，MySQL 与 PostgreSQL 各跑一次）。
+- 方言一致性由 `python3 hack/check-migration-parity.py` 静态保证：版本集合一致、每版 up/down 成对、PG DDL 的类型映射齐全且不含 MySQL 专属写法。该检查在 CI 的 backend job 中执行。
 
 ## 变更规则
 

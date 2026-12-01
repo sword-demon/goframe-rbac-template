@@ -22,6 +22,21 @@ The first login requires a password change.
 
 Stop the stack with `docker compose down` (add `-v` to remove the MySQL volume).
 
+### PostgreSQL instead of MySQL
+
+MySQL 8 and PostgreSQL 17 are both supported; MySQL is the default. The
+PostgreSQL stack is the same base file plus an overlay, so `api`/`nginx` are
+defined once:
+
+```bash
+POSTGRES_PASSWORD=... ADMIN_INITIAL_PASSWORD=... \
+  docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
+```
+
+The only switch is the `DATABASE_DSN` scheme (`mysql:` / `pgsql:`), so the same
+image serves both. There is no MySQL→PostgreSQL data migration: PostgreSQL is
+for new or empty databases (ADR-0020). See `docs/deployment.md`.
+
 ## Local Development
 
 ```bash
@@ -29,8 +44,11 @@ Stop the stack with `docker compose down` (add `-v` to remove the MySQL volume).
 docker run -d --name goframe-rbac-mysql \
   -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=goframe_rbac \
   -p 3307:3306 mysql:8.0
-docker exec -i goframe-rbac-mysql mysql -uroot -proot goframe_rbac \
-  < app/admin/manifest/sql/mysql/000001_init_schema.up.sql
+# apply every migration, not just 000001 — the seed needs sys_config,
+# sys_region and the other v1.1 tables
+docker run --rm --network host -v "$PWD/app/admin/manifest/sql/mysql:/migrations:ro" \
+  migrate/migrate:v4.17.0 -path=/migrations \
+  -database "mysql://root:root@tcp(127.0.0.1:3307)/goframe_rbac?loc=UTC&parseTime=true" up
 
 cd app/admin
 ADMIN_INITIAL_PASSWORD='replace-with-strong-password' go run ./cmd/seed
@@ -46,3 +64,9 @@ npm run dev
 ```
 
 The Vite dev server proxies `/api` to `http://127.0.0.1:8000`.
+
+To run against PostgreSQL locally, start `postgres:17-alpine` instead, apply
+`app/admin/manifest/sql/postgres/` with a `postgres://` migrate URL, and export
+`DATABASE_DSN="pgsql:postgres:<pass>@tcp(127.0.0.1:5432)/goframe_rbac?sslmode=disable"`.
+The integration suite covers both dialects: `cd app/admin && make test-integration`
+(MySQL) or `make test-integration-pg` (PostgreSQL).

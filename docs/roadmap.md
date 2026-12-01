@@ -22,9 +22,19 @@
 - 行政区划（`sys_region`，内嵌 3347 行省市区三级只读数据）
 - 详见 ADR-0011、ADR-0012、ADR-0013
 
+## v1.2: PostgreSQL 双库（已交付）
+
+- PostgreSQL 17 与 MySQL 8 同级为**受支持数据库**；同一二进制按 `DATABASE_DSN` scheme 选择方言，MySQL 仍是默认（ADR-0015）
+- 迁移按方言分目录、版本号一一对应（ADR-0016）
+- 种子与查询方言无关；区划改为内嵌 CSV + 方言 upsert（ADR-0017）
+- 集成测试、Compose 冒烟与 CI 双库 matrix，覆盖率门禁两库都执行（ADR-0018）
+- 标识列在 PostgreSQL 用 `citext` 对齐大小写不敏感语义（ADR-0019）
+- 不提供 MySQL→PostgreSQL 数据迁移；PG 面向新建或空库（ADR-0020）
+- 验收证据见 [testing.md](testing.md) 的 v1.2 小节
+
 ## Next
 
-- PostgreSQL 适配（v1.2，规格已定：ADR-0015 至 ADR-0020，`.scratch/rbac-v1.2/spec.md`）
+- 待规划
 
 ## Later
 
