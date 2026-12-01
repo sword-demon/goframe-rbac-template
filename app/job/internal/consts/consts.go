@@ -32,6 +32,14 @@ const (
 	// OverlapAllow lets executions of the same job run concurrently.
 	OverlapAllow = "allow"
 
+	// OverlapSummary is the result_summary of a run skipped because its job was
+	// still running. It is how an operator tells a dropped trigger from a failed
+	// one without reading logs.
+	OverlapSummary = "overlap"
+	// LeaseExpiredMessage is the error_message of a run taken over because its
+	// instance stopped renewing the lease, i.e. the instance died.
+	LeaseExpiredMessage = "lease expired"
+
 	// RetentionKey is the sys_config parameter holding the run retention window.
 	RetentionKey = "job.retentionDays"
 	// DefaultRetentionDays applies when that parameter is missing.
