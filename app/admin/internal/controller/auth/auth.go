@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,9 +147,55 @@ func clearRefreshCookie(ctx context.Context) {
 	})
 }
 
+// cookieSecure decides whether the refresh cookie carries the Secure flag.
+// An explicit setting wins: SECURITY_COOKIE_SECURE first, then
+// security.cookieSecure in config. When neither is set the cookie is Secure
+// unless the request targets the local machine, where HTTPS is normally not
+// available during development (ADR-0006).
 func cookieSecure(ctx context.Context) bool {
-	if value := os.Getenv("SECURITY_COOKIE_SECURE"); value != "" {
-		return strings.EqualFold(value, "true")
+	if value, ok := explicitCookieSecure(ctx); ok {
+		return value
 	}
-	return g.Cfg().MustGet(ctx, "security.cookieSecure", false).Bool()
+	if configured, err := g.Cfg().Get(ctx, "security.cookieSecure"); err == nil && configured != nil && !configured.IsNil() {
+		return configured.Bool()
+	}
+	request := g.RequestFromCtx(ctx)
+	if request == nil {
+		return true
+	}
+	return !isLoopbackHost(request.Host)
+}
+
+func explicitCookieSecure(ctx context.Context) (bool, bool) {
+	raw := strings.TrimSpace(os.Getenv("SECURITY_COOKIE_SECURE"))
+	if raw == "" {
+		return false, false
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		g.Log().Warningf(ctx, "invalid SECURITY_COOKIE_SECURE=%q, falling back to host-based default", raw)
+		return false, false
+	}
+	return value, true
+}
+
+// isLoopbackHost reports whether host, optionally carrying a port, names the
+// local machine.
+func isLoopbackHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	if stripped, _, err := net.SplitHostPort(host); err == nil {
+		host = stripped
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	host = strings.TrimSuffix(host, ".")
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
 }

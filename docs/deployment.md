@@ -6,6 +6,7 @@
 - nginx 托管 SPA 并反向代理 `/api`；MySQL 使用持久卷；API、nginx、MySQL 配置健康检查。
 - 配置通过环境变量覆盖 `config.yaml` 默认值；密钥只走环境变量，不写入镜像或仓库。
 - 关键环境变量：`DATABASE_DSN`、`ADMIN_INITIAL_PASSWORD`、`SECURITY_COOKIE_SECURE`、`ENABLE_SWAGGER`。
+- 刷新 Cookie 的 `Secure` 默认按 Host 判定：请求目标是 `localhost`/回环地址时为 `false`（本地 HTTP 开发），其余地址为 `true`；`SECURITY_COOKIE_SECURE`（环境变量，优先）或 `security.cookieSecure`（配置）一旦显式设置即覆盖该默认，非法取值回退到 Host 判定。因此经域名或内网 IP 走纯 HTTP 的部署必须显式设置 `SECURITY_COOKIE_SECURE=false`，否则浏览器不会保存刷新 Cookie。
 
 ## PostgreSQL（v1.2）
 
@@ -19,7 +20,7 @@
 - Dokploy 部署同一套 Compose，不替代 Compose；`docker-compose.yml` 始终是唯一事实来源。
 - 每个客户/项目使用自己的 fork，Dokploy 从该 fork 构建并部署，符合 fork-once 模式。
 - Dokploy/Traefik 负责域名与 TLS，nginx 只在内部提供 HTTP；环境变量在 Dokploy 中管理。
-- 生产环境设置 `ENABLE_SWAGGER=false`、`SECURITY_COOKIE_SECURE=true`。
+- 生产环境设置 `ENABLE_SWAGGER=false`；经域名访问时刷新 Cookie 已默认 `Secure`，无需额外配置，仅在反向代理未透传原始 Host 或走纯 HTTP 时才需要显式设置 `SECURITY_COOKIE_SECURE`。
 - 迁移保留一次性 `migrate` 服务；Dokploy 支持 pre-deploy hook 时挂在那里，否则在切换流量前通过终端执行；禁止每个 API 副本启动时自动迁移。
 - 迁移后执行一次性 `seed` 服务；顺序为 `migrate -> seed -> api`。
 - MySQL 备份通过 Dokploy 卷备份或外部 cron 完成，并定期验证恢复流程；PostgreSQL 用 `pg_dump` 写入同一备份通道。

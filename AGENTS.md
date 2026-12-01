@@ -39,7 +39,7 @@ Use Conventional Commits with an app scope, e.g. `feat(admin): add user module`.
 
 ## Configuration & Security
 
-Use `manifest/config` for addresses and MySQL DSN. Use local overrides, never commit secrets, and keep `output/` and `temp/` ignored. API tokens must be stored hashed.
+Use `manifest/config` for addresses and MySQL DSN. Use local overrides, never commit secrets, and keep `output/` and `temp/` ignored. API tokens must be stored hashed. The refresh cookie's `Secure` flag defaults to on for every non-loopback host; `SECURITY_COOKIE_SECURE` overrides it.
 
 ## Agent-Specific Instructions
 

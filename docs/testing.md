@@ -7,7 +7,7 @@
 - 集成测试：在 `app/admin` 执行 `make test-integration`（MySQL 8）或 `make test-integration-pg`（PostgreSQL 17）。默认用 Docker 启动对应数据库的隔离容器（随机端口、临时容器）；`TEST_DATABASE_DSN` 的 scheme（`mysql:` / `pgsql:`）选择方言与迁移目录。MySQL 每次创建独立 database；PostgreSQL 每次创建独立 schema 并通过 `search_path` 隔离，结束后删除。
   复用示例：`TEST_DATABASE_DSN="mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC" make test-integration`；PostgreSQL 用 `TEST_DATABASE_DSN="pgsql:postgres:postgres@tcp(127.0.0.1:5432)/goframe_rbac?sslmode=disable" make test-integration-pg`。
 - 集成包使用 `integration` 构建标签；普通 `go test ./...` 只运行单元测试。直接执行 `go test -tags integration ./app/admin/integration -count=1 -v` 必须提供 `TEST_DATABASE_DSN`，缺少配置会失败；方言由 DSN scheme 决定。初始化还验证 seed 失败后整批数据回滚。
-- 认证回归覆盖锁定后正确密码拒绝、过期失败窗口重置、并发失败计数、跨 Origin 刷新拒绝、同源刷新允许及刷新 Cookie 安全属性。失败窗口从数据库审计记录计算，用户行锁保护计数更新与失败审计的事务提交。无 Origin 的非浏览器请求允许刷新；带 Origin 的请求须与 Host 和 HTTP/HTTPS 模式一致。代理必须保留原始 Host（包括端口）；TLS 终止部署配置 `SECURITY_COOKIE_SECURE=true`。
+- 认证回归覆盖锁定后正确密码拒绝、过期失败窗口重置、并发失败计数、跨 Origin 刷新拒绝、同源刷新允许及刷新 Cookie 安全属性。失败窗口从数据库审计记录计算，用户行锁保护计数更新与失败审计的事务提交。无 Origin 的非浏览器请求允许刷新；带 Origin 的请求须与 Host 和 HTTP/HTTPS 模式一致。代理必须保留原始 Host（包括端口）；刷新 Cookie 默认按 Host 判定 `Secure`（非 `localhost`/回环地址即启用），集成测试用 `SECURITY_COOKIE_SECURE` 显式覆盖该默认并断言 Cookie 属性。
 - 前端：`vue-tsc --noEmit`、`npm run build`、`npm run test`（Vitest）。
 - 覆盖率门禁：`bash hack/test-coverage.sh` 合并单元与集成覆盖，要求 `internal/service` ≥70%、`internal/service/authz` ≥70%；MySQL 与 PostgreSQL 各自合并、各自执行门禁。CI 的 integration matrix 直接执行该命令。
 - Compose 冒烟：`bash hack/smoke-compose.sh` 构建并启动 MySQL、migrate、seed、API、nginx，验证健康检查、Swagger 与 OpenAPI 均关闭、经 nginx 管理员登录、重复执行 migrate/seed 后管理员/`super_admin`/Casbin 策略不重复，并执行一次 `migrate down -all` 再 `up` 验证回滚。失败时控制台与 `SMOKE_LOG_DIR` 日志均经过密码与令牌脱敏。可用 `SMOKE_HTTP_PORT`、`SMOKE_API_PORT` 覆盖端口。

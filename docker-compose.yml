@@ -46,7 +46,9 @@ services:
       dockerfile: app/admin/Dockerfile
     environment:
       DATABASE_DSN: "mysql:root:${MYSQL_ROOT_PASSWORD:-root}@tcp(mysql:3306)/goframe_rbac?loc=UTC&parseTime=true"
-      SECURITY_COOKIE_SECURE: "false"
+      # Refresh cookie defaults to Secure except for loopback hosts; set
+      # SECURITY_COOKIE_SECURE=false only for non-local plain-HTTP deployments.
+      SECURITY_COOKIE_SECURE: "${SECURITY_COOKIE_SECURE:-}"
       ENABLE_SWAGGER: "false"
     ports:
       - "${SMOKE_API_PORT:-8000}:8000"
