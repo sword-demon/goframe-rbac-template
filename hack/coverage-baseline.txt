@@ -22,6 +22,7 @@ internal/service/container/=95
 internal/service/dberr/=99
 internal/service/dept/=79
 internal/service/dict/=62
+internal/service/job/=89
 internal/service/mask/=95
 internal/service/permission/=69
 internal/service/policy/=57

@@ -98,6 +98,13 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 	if err != nil {
 		return err
 	}
+	// Menu sorts are append-only: an existing installation keeps the values it
+	// already has, so a new entry is added after the last one instead of
+	// renumbering its neighbours.
+	jobMenuID, err := ensurePermission(ctx, permissionSeed{Code: "menu:system:job", Type: "menu", Name: "任务调度", Path: "/system/job", Component: "system/job/index", Icon: "Timer", Sort: 11, Visible: 1, Parent: systemMenuID})
+	if err != nil {
+		return err
+	}
 
 	actions := []struct {
 		parent int64
@@ -143,6 +150,9 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 		{postMenuID, "post:delete", "button", "删除岗位"},
 		{regionMenuID, "region:list", "button", "查询行政区划"},
 		{0, "sensitive:view", "api", "查看敏感字段明文"},
+		// Appended rather than inserted so the sort values of the rows above stay
+		// what an existing database already holds.
+		{jobMenuID, "job:list", "api", "查询任务调度"},
 	}
 	for i, action := range actions {
 		if _, err = ensurePermission(ctx, permissionSeed{
