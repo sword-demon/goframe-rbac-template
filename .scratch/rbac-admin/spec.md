@@ -1,6 +1,7 @@
 # RBAC Admin v1 Specification
 
 Status: resolved
+Category: enhancement
 
 ## Problem Statement
 

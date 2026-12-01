@@ -5,6 +5,7 @@
 **Blocked by:** 01: Integration Harness 与认证验收.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 五种数据权限分别返回预期用户与审计日志。
 - [x] 多角色、多部门取并集，不出现拒绝优先。

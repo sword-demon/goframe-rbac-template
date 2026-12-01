@@ -5,6 +5,7 @@
 **Blocked by:** 03.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 更新接口可修改 cron、启停、超时、重叠策略与备注；返回更新后的配置。
 - [x] cron 按 5 段标准表达式校验，非法值返回 422 并说明哪一位不合法；超时限制在 10–3600 秒。

@@ -5,6 +5,7 @@
 **Blocked by:** 02, 03.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 立即执行接口为指定任务写一条 `trigger_type=manual` 的 `queued` 记录并返回其标识。
 - [x] 记录在 2 秒内被调度进程认领并走完 `queued → running → success`，`operator_id` 为当前管理员。

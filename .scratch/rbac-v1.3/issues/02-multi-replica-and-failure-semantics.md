@@ -5,6 +5,7 @@
 **Blocked by:** 01.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 两个调度实例同时运行，同一 `queued` 记录只被一方认领，重复执行次数为 0。
 - [x] 执行期为 5 秒的任务在运行期间再次触发时，新记录为 `skipped`，且同一任务同时 `running` 的记录始终不超过 1 条。

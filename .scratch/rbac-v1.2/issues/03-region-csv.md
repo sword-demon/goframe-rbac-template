@@ -5,6 +5,7 @@
 **Blocked by:** 01, 02.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] `hack/gen-regions.py` 生成 CSV（保留来源、版本、抓取日期文件头），不再生成 MySQL SQL。
 - [x] 种子内嵌 CSV 并在 Go 中解析；MySQL 用 `ON DUPLICATE KEY UPDATE code = code`，PostgreSQL 用 `ON CONFLICT (code) DO NOTHING`。

@@ -5,6 +5,7 @@
 **Blocked by:** 01, 02, 03.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] `docker-compose.postgres.yml` 提供 `postgres:17-alpine`、`pg_isready` 健康检查、`pg-data` 卷；`migrate` 指向 `/migrations/postgres` 与 `postgres://...?sslmode=disable`；服务顺序仍为 `migrate -> seed -> api`。
 - [x] `hack/smoke-compose.sh` 用 `SMOKE_DB=mysql|postgres` 选择目标；postgres 分支通过 overlay 起栈。

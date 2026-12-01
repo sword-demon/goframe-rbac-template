@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 集成测试入口可以启动或连接隔离的 MySQL 8，执行迁移与幂等 seed，并在结束后清理测试数据。
 - [x] 登录成功、登录失败、首次改密、刷新轮换、旧刷新令牌重放、登出撤销、锁定、禁用用户撤销均有测试。

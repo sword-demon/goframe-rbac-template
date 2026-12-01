@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 登录后根据 `/menus/routes` 安装动态路由；直接访问允许路由在刷新后可恢复。
 - [x] 未授权路由进入 403；登出后动态路由被清理。

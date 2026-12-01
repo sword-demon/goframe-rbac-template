@@ -5,6 +5,7 @@
 **Blocked by:** 01.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] `admin` 与 `seed` 都导入 mysql、pgsql 两个 contrib 驱动；`mysql:` DSN 与 `pgsql:` DSN 均可启动，未设置时沿用 `config.yaml` 的 MySQL。
 - [x] PostgreSQL 会话时区固定 UTC（以驱动接受的 DSN 参数为准），MySQL 继续 `loc=UTC&parseTime=true`。

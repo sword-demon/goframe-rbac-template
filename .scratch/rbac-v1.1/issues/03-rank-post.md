@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 新迁移创建 `sys_rank`、`sys_post`，为 `sys_user` 增加 `rank_id BIGINT NOT NULL DEFAULT 0`，创建 `sys_user_post` 关联表；提供可用 `down`，文档注明回滚会丢失分配数据。
 - [x] 职级与岗位的创建、分页查询、编辑、删除可用；code 创建后不可变；code 在未删除记录中唯一。

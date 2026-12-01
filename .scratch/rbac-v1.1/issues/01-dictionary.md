@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 新迁移创建 `sys_dict_type`、`sys_dict_item`，含 `(code, deleted_at)` 与 `(type_id, value, deleted_at)` 唯一键，提供可用 `down`。
 - [x] 字典类型创建、分页查询、编辑、删除可用；code 创建后不可变；存在字典项时删除返回 `409 RBAC_DICT_TYPE_IN_USE`。

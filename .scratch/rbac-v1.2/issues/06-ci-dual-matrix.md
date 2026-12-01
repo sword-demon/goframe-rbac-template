@@ -5,6 +5,7 @@
 **Blocked by:** 04, 05.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] integration job 使用 MySQL/PostgreSQL 两库 matrix，按方言注入 `TEST_DATABASE_DSN` 并运行 `hack/test-coverage.sh`。
 - [x] compose-smoke job 使用两库 matrix，按方言设置 `SMOKE_DB` 并上传脱敏日志。

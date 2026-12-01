@@ -5,6 +5,7 @@
 **Blocked by:** 01, 02, 03, 04, 05, 06.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] `docs/roadmap.md` 将 PostgreSQL 移入已交付，引用 ADR-0015～0020。
 - [x] `docs/testing.md` 移除「规划」措辞并记录实际验收证据；`docs/deployment.md` 改为 CSV 路径与双库备份/升级说明。

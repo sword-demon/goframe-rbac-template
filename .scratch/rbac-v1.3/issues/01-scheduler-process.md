@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 原 `job-template` 脚手架升级为 `app/job`（含构建入口、AGENTS.md 与 README 的指向），`go build ./...` 通过。
 - [x] `000007_job` 在 MySQL 与 PostgreSQL 两个目录都有 up/down，建出任务配置表与执行记录表；`python3 hack/check-migration-parity.py` 通过。
