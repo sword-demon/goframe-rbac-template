@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 新迁移创建 `sys_region`（6 位 code 主键、parent_code、name、level、sort），提供可用 `down`。
 - [x] 区划数据文件随模板提供，来源与版本记录在文件头；省级与市级代码右补零到 6 位。

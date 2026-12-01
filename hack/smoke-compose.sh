@@ -27,6 +27,7 @@ if [[ -z "$password" ]]; then
 fi
 port="${SMOKE_HTTP_PORT:-18080}"
 api_port="${SMOKE_API_PORT:-18000}"
+job_port="${SMOKE_JOB_PORT:-18100}"
 compose=(docker compose -p "$project" -f docker-compose.yml)
 if [[ "$db" == "postgres" ]]; then
   compose+=(-f docker-compose.postgres.yml)
@@ -77,6 +78,7 @@ fi
 export ADMIN_INITIAL_PASSWORD="$password"
 export SMOKE_HTTP_PORT="$port"
 export SMOKE_API_PORT="$api_port"
+export SMOKE_JOB_PORT="$job_port"
 
 # Per-dialect wiring: the migrate URL used by the explicit rollback run, plus
 # the password variable the database service reads.
@@ -205,12 +207,109 @@ me_status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
   "http://127.0.0.1:${port}/api/v1/auth/me")"
 [[ "$me_status" == "200" ]] || fail "authenticated /auth/me returned HTTP $me_status"
 
+# The seeded admin carries the forced first-login flag, so every endpoint except
+# /auth/me, /auth/logout and the password change answers 403 until it is cleared. Clear it the
+# way a real operator would; the change revokes the access token, so the calls
+# below need a fresh login with the new password.
+echo "completing the forced password change" >&2
+new_password="smoke-$(date +%s)-$$-changed"
+change_body="$(curl -sS --max-time 10 -X PUT -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer ${token}" \
+  -d "{\"oldPassword\":\"$password\",\"newPassword\":\"${new_password}\"}" \
+  "http://127.0.0.1:${port}/api/v1/profile/password")"
+printf '%s' "$change_body" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+if payload.get("code") != "OK":
+    raise SystemExit(1)
+' 2>/dev/null || fail "forced password change failed (response body withheld)"
+
+login_body="$(curl -sS --max-time 10 -H 'Content-Type: application/json' \
+  -d "{\"username\":\"admin\",\"password\":\"${new_password}\",\"deviceName\":\"smoke\"}" \
+  "http://127.0.0.1:${port}/api/v1/auth/login")"
+token="$(printf '%s' "$login_body" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+if payload.get("code") != "OK":
+    raise SystemExit(1)
+print(payload["data"]["accessToken"])
+' 2>/dev/null || true)"
+[[ -n "$token" ]] || fail "admin login after password change failed (response body withheld)"
+
 echo "re-running migrate and seed for idempotency" >&2
 "${compose[@]}" run --rm migrate >/dev/null || fail "migrate re-run failed"
 "${compose[@]}" run --rm seed >/dev/null || fail "seed re-run failed"
 
 counts="$(row_counts)"
 [[ "$counts" == "1 1 1" ]] || fail "unexpected row counts after re-seed: ${counts:-<empty>}"
+
+# The scheduler is a separate process: it has to become ready on its own port,
+# and one execution has to travel queued -> terminal, or the stack is only half
+# delivered. A manual trigger is used because the built-in task is scheduled
+# daily; the scheduled path is covered by the scheduler integration suite.
+echo "waiting for scheduler readiness" >&2
+job_ready=""
+for _ in $(seq 1 90); do
+  job_ready="$(curl -sS --max-time 10 "http://127.0.0.1:${job_port}/readyz" 2>/dev/null || true)"
+  [[ "$job_ready" == *'"ready"'* ]] && break
+  sleep 2
+done
+[[ "$job_ready" == *'"ready"'* ]] || fail "scheduler readiness returned ${job_ready:-<empty>}"
+
+echo "triggering a scheduler run" >&2
+jobs_body="$(curl -sS --max-time 10 -H "Authorization: Bearer ${token}" \
+  "http://127.0.0.1:${port}/api/v1/jobs?page=1&pageSize=50")"
+job_id="$(printf '%s' "$jobs_body" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+if payload.get("code") != "OK":
+    raise SystemExit(1)
+for item in payload["data"]["list"]:
+    if not item.get("orphaned"):
+        print(item["id"])
+        break
+else:
+    raise SystemExit(1)
+' 2>/dev/null || true)"
+[[ -n "$job_id" ]] || fail "no schedulable job was registered"
+
+# The first job in the list is the heartbeat, which is also scheduled every
+# minute. A manual trigger can land while the scheduled execution is still
+# running, in which case the overlap policy records `skipped` — a legitimate
+# outcome, not a smoke failure. Retry until a trigger gets a clear window.
+run_id=""
+run_status=""
+for _ in $(seq 1 3); do
+  trigger_body="$(curl -sS --max-time 10 -X POST -H "Authorization: Bearer ${token}" \
+    "http://127.0.0.1:${port}/api/v1/jobs/${job_id}/run")"
+  run_id="$(printf '%s' "$trigger_body" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+if payload.get("code") != "OK":
+    raise SystemExit(1)
+print(payload["data"]["run"]["id"])
+' 2>/dev/null || true)"
+  [[ -n "$run_id" ]] || fail "manual run trigger failed (response body withheld)"
+
+  run_status=""
+  for _ in $(seq 1 30); do
+    run_body="$(curl -sS --max-time 10 -H "Authorization: Bearer ${token}" \
+      "http://127.0.0.1:${port}/api/v1/jobs/runs/${run_id}" 2>/dev/null || true)"
+    run_status="$(printf '%s' "$run_body" | python3 -c '
+import json, sys
+payload = json.load(sys.stdin)
+if payload.get("code") != "OK":
+    raise SystemExit(1)
+print(payload["data"]["run"]["status"])
+' 2>/dev/null || true)"
+    case "$run_status" in
+      success | failure | timeout | skipped) break ;;
+    esac
+    sleep 1
+  done
+  [[ "$run_status" == "skipped" ]] || break
+done
+[[ "$run_status" == "success" ]] || fail "run ${run_id} ended as ${run_status:-<empty>} (expected success)"
 
 echo "verifying migration rollback and re-apply" >&2
 "${compose[@]}" run --rm migrate -path=/migrations \
@@ -221,4 +320,4 @@ tables="$(table_count)"
 "${compose[@]}" run --rm migrate >/dev/null || fail "migrate up after down failed"
 "${compose[@]}" run --rm seed >/dev/null || fail "seed after rollback failed"
 
-echo "smoke ok [${db}]: nginx, health, readiness, swagger/openapi disabled, admin login, migrate up/down, seed idempotent" >&2
+echo "smoke ok [${db}]: nginx, health, readiness, swagger/openapi disabled, admin login, scheduler ready, one execution succeeded, migrate up/down, seed idempotent" >&2

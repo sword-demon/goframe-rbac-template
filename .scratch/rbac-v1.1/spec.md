@@ -1,6 +1,7 @@
 # RBAC Admin v1.1 规格：基础数据模块
 
 Status: resolved
+Category: enhancement
 
 ## Problem Statement
 

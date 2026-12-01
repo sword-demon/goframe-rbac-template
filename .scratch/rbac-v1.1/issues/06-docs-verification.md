@@ -5,6 +5,7 @@
 **Blocked by:** 01, 02, 03, 04, 05.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] `docs/data-model.md` 增加四组表及用户扩展字段。
 - [x] `docs/api-conventions.md` 增加新端点与业务码。

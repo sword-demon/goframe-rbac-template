@@ -171,6 +171,56 @@ export interface DeptNode {
   children?: DeptNode[]
 }
 
+/** One configured task: registry metadata, schedule and the last run summary. */
+export interface JobItem {
+  id: number
+  code: string
+  name: string
+  /** 5-field cron, evaluated in UTC. */
+  cronExpr: string
+  enabled: boolean
+  timeoutSeconds: number
+  /** `skip` or `allow`. */
+  overlapPolicy: string
+  /** The code is no longer in the scheduler's registry, so it never runs. */
+  orphaned: boolean
+  /** Empty until the task has finished a run. */
+  lastRunAt: string
+  lastStatus: string
+  lastDurationMs: number
+  /** Upcoming trigger times in UTC; empty when the task is off or the cron is invalid. */
+  nextRuns: string[]
+  remark: string
+}
+
+/** One execution record, as the list and the detail both return it. */
+export interface JobRunItem {
+  id: number
+  jobId: number
+  jobCode: string
+  /** `schedule` or `manual`. */
+  triggerType: string
+  /** `queued`/`running`/`success`/`failure`/`skipped`/`timeout`. */
+  status: string
+  operatorId: number
+  queuedAt: string
+  startedAt: string
+  finishedAt: string
+  durationMs: number
+  claimedBy: string
+  attempt: number
+  errorMessage: string
+  resultSummary: string
+}
+
+/** What a manual trigger answers: the queued record and an optional explanation. */
+export interface JobTriggerResult {
+  /** The execution the trigger queued; poll `/jobs/runs/{id}` for its outcome. */
+  run: JobRunItem
+  /** Set when the job is disabled, i.e. this run was asked for explicitly. */
+  note: string
+}
+
 export interface AuditItem {
   id: number
   actorId: number

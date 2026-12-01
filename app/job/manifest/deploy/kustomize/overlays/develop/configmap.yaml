@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: goframe-rbac-job-config
+data:
+  # Development configuration: replace the database link (or set DATABASE_DSN on
+  # the container, which wins over the file) before pointing this overlay at a
+  # real database. The probe address must match the container port in the base.
+  config.yaml: |
+    database:
+      default:
+        link: "mysql:root:root@tcp(127.0.0.1:3307)/goframe_rbac?loc=UTC&parseTime=true"
+
+    logger:
+      level: "all"
+      stdout: true
+
+    scheduler:
+      address: ":8100"

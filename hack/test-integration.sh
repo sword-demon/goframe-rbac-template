@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Run the admin HTTP integration suite against a throwaway database.
+# Run an integration suite against a throwaway database.
 #
-#   bash hack/test-integration.sh [mysql|postgres] [go test flags]
+#   bash hack/test-integration.sh [mysql|postgres] [package] [go test flags]
 #
-# The dialect defaults to mysql. The container is started unless
-# TEST_DATABASE_DSN already points at a server, in which case the DSN is used
-# as-is and its scheme selects the dialect.
+# The dialect defaults to mysql and the package to the admin HTTP suite, so one
+# container bootstrap serves every suite in the repository (today the admin API and
+# the job scheduler). The container is started unless TEST_DATABASE_DSN already
+# points at a server, in which case the DSN is used as-is and its scheme selects
+# the dialect.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,18 +18,25 @@ if [[ $# -gt 0 && "${1}" != -* ]]; then
   dialect="${1}"
   shift
 fi
+package="./app/admin/integration"
+# A second positional argument names the suite; anything starting with a dash is a
+# `go test` flag and belongs to the command below.
+if [[ $# -gt 0 && "${1}" != -* ]]; then
+  package="${1}"
+  shift
+fi
 case "$dialect" in
   mysql) ;;
   pg|pgsql|postgres|postgresql) dialect="postgres" ;;
   *)
-    echo "unknown dialect ${dialect}; usage: $0 [mysql|postgres] [go test flags]" >&2
+    echo "unknown dialect ${dialect}; usage: $0 [mysql|postgres] [package] [go test flags]" >&2
     exit 1
     ;;
 esac
 
 if [[ -n "${TEST_DATABASE_DSN:-}" ]]; then
   echo "using the TEST_DATABASE_DSN from the environment (${TEST_DATABASE_DSN%%:*}:)" >&2
-  go test -tags integration ./app/admin/integration -count=1 -v "$@"
+  go test -tags integration "$package" -count=1 -v "$@"
   exit 0
 fi
 
@@ -85,4 +94,4 @@ case "$dialect" in
     ;;
 esac
 
-go test -tags integration ./app/admin/integration -count=1 -v "$@"
+go test -tags integration "$package" -count=1 -v "$@"

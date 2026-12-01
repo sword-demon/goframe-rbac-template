@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goframe-rbac-job
+  labels:
+    app: goframe-rbac-job
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: goframe-rbac-job
+  template:
+    metadata:
+      labels:
+        app: goframe-rbac-job
+    spec:
+      containers:
+        - name: job
+          image: goframe-rbac-job
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8100
+          # Readiness gates on the database and on a live scheduling loop, so an
+          # instance that cannot do its job is taken out instead of staying green.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Liveness is deliberately weaker: a scheduler that lost the database is
+          # still alive, and restarting it would not fix the database.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3

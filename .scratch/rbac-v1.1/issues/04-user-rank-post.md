@@ -5,6 +5,7 @@
 **Blocked by:** 03 (职级与岗位纵切).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 用户创建与更新请求接受 `rankId` 与 `postIds`；职级必须存在，岗位必须存在且去重。
 - [x] 新分配拒绝停用的职级/岗位；未修改的已有停用分配可以保留。

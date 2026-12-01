@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goframe-rbac-job
+spec:
+  template:
+    spec:
+      containers:
+        - name: job
+          image: goframe-rbac-job:develop
+          volumeMounts:
+            - name: config
+              mountPath: /app/manifest/config/config.yaml
+              subPath: config.yaml
+      volumes:
+        - name: config
+          configMap:
+            name: goframe-rbac-job-config

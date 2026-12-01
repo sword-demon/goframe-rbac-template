@@ -5,6 +5,7 @@
 **Blocked by:** 01: Integration Harness 与认证验收.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 角色授予权限后，对应用户可以访问；撤销后立即被拒绝。
 - [x] 超级管理员可访问全部受保护接口；普通用户只访问已授予的权限码。

@@ -6,7 +6,10 @@ RUN apk add --no-cache git
 COPY go.mod go.sum ./
 RUN go mod download
 
+# `utility` is part of the same module and is imported by app/admin (dialect
+# detection and cron parsing), so it has to be in the build context too.
 COPY app ./app
+COPY utility ./utility
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/admin ./app/admin \
  && CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/seed ./app/admin/cmd/seed
 

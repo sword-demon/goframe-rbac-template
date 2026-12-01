@@ -5,6 +5,7 @@
 **Blocked by:** 02: Casbin 功能权限验收、03: 行级数据权限与审计归属验收、04: 敏感字段、软删除与 API 契约验收、05: 前端访问控制与会话行为.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] CI 可启动 MySQL、migrate、seed、API、nginx，并在失败时输出可诊断日志。
 - [x] 冒烟覆盖管理员登录、健康检查、迁移/seed 幂等和 Swagger 关闭。

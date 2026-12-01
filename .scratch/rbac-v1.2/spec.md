@@ -1,6 +1,7 @@
 # RBAC Admin v1.2 规格：PostgreSQL 双库适配
 
 Status: resolved
+Category: enhancement
 
 ## Problem Statement
 

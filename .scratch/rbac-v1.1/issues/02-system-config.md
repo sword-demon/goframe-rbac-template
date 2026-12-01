@@ -5,6 +5,7 @@
 **Blocked by:** None (can start immediately).
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 新迁移创建 `sys_config`，含 `(config_key, deleted_at)` 唯一键，提供可用 `down`。
 - [x] 参数创建、分页查询、编辑、删除可用；key 与 valueType 创建后不可变；`builtin` 不能通过 API 创建。

@@ -9,6 +9,7 @@ import (
 	configService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/config"
 	deptService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dept"
 	dictService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/dict"
+	jobService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/job"
 	permissionService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/permission"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/policy"
 	postService "github.com/sword-demon/goframe-rbac-template/app/admin/internal/service/post"
@@ -35,6 +36,7 @@ var (
 	Rank       *rankService.Service
 	Post       *postService.Service
 	Region     *regionService.Service
+	Job        *jobService.Service
 )
 
 func Init(ctx context.Context) error {
@@ -55,6 +57,7 @@ func Init(ctx context.Context) error {
 	rankSvc := rankService.New(auditService)
 	postSvc := postService.New(auditService)
 	regionSvc := regionService.New()
+	jobSvc := jobService.New(auditService)
 	authz.Init(policyService, auditService)
 
 	Policy = policyService
@@ -71,5 +74,6 @@ func Init(ctx context.Context) error {
 	Rank = rankSvc
 	Post = postSvc
 	Region = regionSvc
+	Job = jobSvc
 	return nil
 }

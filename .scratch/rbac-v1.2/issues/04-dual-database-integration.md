@@ -5,6 +5,7 @@
 **Blocked by:** 02, 03.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] `TestMain` 按 scheme 选择驱动、迁移目录和隔离方式：MySQL 建随机 database，PostgreSQL 建随机 `it_*` schema 并通过 `search_path` 隔离，结束后 `DROP SCHEMA ... CASCADE`。
 - [x] PostgreSQL DSN 追加的隔离参数以驱动实际接受的写法为准；缺少 `TEST_DATABASE_DSN` 时明确失败并给出命令提示。

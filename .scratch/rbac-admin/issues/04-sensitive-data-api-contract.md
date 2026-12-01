@@ -5,6 +5,7 @@
 **Blocked by:** 01: Integration Harness 与认证验收.
 
 **Status:** resolved
+**Category:** enhancement
 
 - [x] 手机号、邮箱、身份证号、银行卡号、详细地址按规则脱敏。
 - [x] 拥有 `sensitive:view` 的用户可查看明文，且产生审计事件；无权限用户不能。

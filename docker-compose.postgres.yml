@@ -4,8 +4,8 @@
 #   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
 #
 # Only the database-facing wiring changes: the postgres service replaces mysql,
-# migrate points at the postgres migration directory and the seed/api services
-# switch their DSN scheme. The order stays migrate -> seed -> api.
+# migrate points at the postgres migration directory and the seed/api/job
+# services switch their DSN scheme. The order stays migrate -> seed -> api/job.
 services:
   postgres:
     image: postgres:17-alpine
@@ -47,6 +47,10 @@ services:
       DATABASE_DSN: "pgsql:postgres:${POSTGRES_PASSWORD:-root}@tcp(postgres:5432)/goframe_rbac?sslmode=disable"
 
   api:
+    environment:
+      DATABASE_DSN: "pgsql:postgres:${POSTGRES_PASSWORD:-root}@tcp(postgres:5432)/goframe_rbac?sslmode=disable"
+
+  job:
     environment:
       DATABASE_DSN: "pgsql:postgres:${POSTGRES_PASSWORD:-root}@tcp(postgres:5432)/goframe_rbac?sslmode=disable"
 

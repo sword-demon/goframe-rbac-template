@@ -1,0 +1,18 @@
+
+# CLI tool, only in development environment.
+# https://goframe.org/docs/cli
+gfcli:
+  gen:
+    dao:
+      # The scheduler owns sys_job/sys_job_run and reads the retention window
+      # from sys_config; nothing else in the admin schema is used here, so the
+      # generated DAO is limited to those three tables instead of mirroring the
+      # whole admin schema into this app.
+      - link: "mysql:root:root@tcp(127.0.0.1:3307)/goframe_rbac?loc=UTC&parseTime=true"
+        tables: "sys_job,sys_job_run,sys_config"
+        descriptionTag: true
+
+  docker:
+    build: "-a amd64 -s linux -p temp -ew"
+    tagPrefixes:
+      - my.image.pub/my-app

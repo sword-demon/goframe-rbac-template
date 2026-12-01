@@ -17,6 +17,7 @@ const components: Record<string, RouteComponent> = {
   'system/rank/index': () => import('../views/system/RankList.vue'),
   'system/post/index': () => import('../views/system/PostList.vue'),
   'system/region/index': () => import('../views/system/RegionList.vue'),
+  'system/job/index': () => import('../views/system/JobList.vue'),
 }
 
 const catalog: CatalogEntry[] = [
@@ -69,6 +70,11 @@ const catalog: CatalogEntry[] = [
     path: '/system/region',
     name: 'regions',
     component: 'system/region/index',
+  },
+  {
+    path: '/system/job',
+    name: 'jobs',
+    component: 'system/job/index',
   },
 ]
 

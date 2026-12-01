@@ -1,0 +1,21 @@
+# Default configuration for the scheduler process.
+#
+# `manifest/config/config.yaml` is gitignored because it holds local DSNs and
+# secrets, so a clean checkout has no configuration file. Deployments override
+# everything that matters through environment variables (`DATABASE_DSN`,
+# `JOB_HTTP_ADDRESS`); this file only carries usable defaults.
+logger:
+  level : "all"
+  stdout: true
+
+database:
+  default:
+    # Local development example only: the MySQL container started by the README
+    # quick start. Compose and every deployment set `DATABASE_DSN` instead, which
+    # wins over this link.
+    link: "mysql:root:root@tcp(127.0.0.1:3307)/goframe_rbac?loc=UTC&parseTime=true"
+
+# The scheduler is deployed on its own port, separate from the admin API, because
+# it is a separate process.
+scheduler:
+  address: ":8100"
