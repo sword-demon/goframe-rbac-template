@@ -4,7 +4,7 @@ GoFrame v2 mono-repo template; three apps share module `github.com/sword-demon/g
 
 ## Project Structure & Module Organization
 
-- `app/admin/` — primary RBAC API, `:8000`; `app/svc-template/` and `app/job-template/` are scaffolds.
+- `app/admin/` — primary RBAC API, `:8000`; `app/job/` — the scheduler process that runs registered tasks and records executions, probes on `:8100`; `app/svc-template/` is a scaffold.
 - Each app: `api/<module>/v1/` for payloads, `internal/cmd/` for entrypoints, `internal/controller/` for handlers, `internal/service/` for business logic, and generated `dao`/`model` code.
 - `hack/` holds shared Make includes; `docs/` holds ADRs, roadmap, deployment, migration, and testing docs.
 - API/error conventions: `docs/api-conventions.md`.

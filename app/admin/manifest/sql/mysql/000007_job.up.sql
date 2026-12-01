@@ -1,0 +1,43 @@
+CREATE TABLE IF NOT EXISTS `sys_job` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) NOT NULL,
+  `name` VARCHAR(64) NOT NULL,
+  `cron_expr` VARCHAR(64) NOT NULL,
+  `enabled` TINYINT NOT NULL DEFAULT 1,
+  `timeout_seconds` INT NOT NULL DEFAULT 300,
+  `overlap_policy` VARCHAR(16) NOT NULL DEFAULT 'skip',
+  `orphaned` TINYINT NOT NULL DEFAULT 0,
+  `last_run_at` DATETIME NULL DEFAULT NULL,
+  `last_status` VARCHAR(16) NULL DEFAULT NULL,
+  `last_duration_ms` BIGINT NULL DEFAULT NULL,
+  `remark` VARCHAR(255) NOT NULL DEFAULT '',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `deleted_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_job_code_deleted` (`code`, `deleted_at`),
+  KEY `idx_job_enabled` (`enabled`),
+  KEY `idx_job_deleted` (`deleted_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `sys_job_run` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `job_id` BIGINT NOT NULL,
+  `job_code` VARCHAR(64) NOT NULL,
+  `trigger_type` VARCHAR(16) NOT NULL,
+  `status` VARCHAR(16) NOT NULL,
+  `operator_id` BIGINT NULL DEFAULT NULL,
+  `queued_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `started_at` DATETIME NULL DEFAULT NULL,
+  `finished_at` DATETIME NULL DEFAULT NULL,
+  `duration_ms` BIGINT NULL DEFAULT NULL,
+  `claimed_by` VARCHAR(128) NULL DEFAULT NULL,
+  `lease_expires_at` DATETIME NULL DEFAULT NULL,
+  `attempt` INT NOT NULL DEFAULT 1,
+  `error_message` VARCHAR(512) NULL DEFAULT NULL,
+  `result_summary` VARCHAR(512) NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_job_run_job_queued` (`job_id`, `queued_at`),
+  KEY `idx_job_run_status_lease` (`status`, `lease_expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
