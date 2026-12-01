@@ -352,6 +352,12 @@ func dbCount(t *testing.T, query string, args ...any) int64 {
 	return dbValue(t, query, args...).Int64()
 }
 
+// nowUTC is the reference time tests compare against. Spelling it in Go keeps
+// the assertions free of dialect specific functions such as UTC_TIMESTAMP().
+func nowUTC() time.Time {
+	return time.Now().UTC()
+}
+
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
