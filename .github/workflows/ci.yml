@@ -20,6 +20,8 @@ jobs:
         run: go test ./...
       - name: Migration parity
         run: python3 hack/check-migration-parity.py
+      - name: Coverage gate regression tests
+        run: python3 hack/check-coverage_test.py
       - name: CI contract
         run: python3 hack/check-ci-contract.py
 

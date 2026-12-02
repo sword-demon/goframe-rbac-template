@@ -18,14 +18,21 @@
 #   - adding a package means adding a line (hack/check-ci-contract.py fails
 #     until you do).
 #
+# New v1.5 runtimes measured on 2026-12-02 (merged unit+integration):
+# aggregate 81.8%, sheet 68.7%, tree 93.9%; floors round down minus one.
+# batch is a constant-only ticket-05 skeleton, with no executable statements.
+# Its explicit zero floor must be raised when the implementation lands.
+#
 # Format: <source prefix>=<minimum percent>
+app/admin/internal/service/aggregate/=80
 app/admin/internal/service/audit/=74
 app/admin/internal/service/auth/=78
 app/admin/internal/service/authz/=90
+app/admin/internal/service/batch/=0
 app/admin/internal/service/config/=66
 app/admin/internal/service/container/=95
 app/admin/internal/service/dberr/=99
-app/admin/internal/service/dept/=79
+app/admin/internal/service/dept/=81
 app/admin/internal/service/dict/=62
 app/admin/internal/service/job/=89
 app/admin/internal/service/mask/=95
@@ -39,7 +46,9 @@ app/admin/internal/service/region/=86
 app/admin/internal/service/reqctx/=71
 app/admin/internal/service/role/=76
 app/admin/internal/service/scope/=82
+app/admin/internal/service/sheet/=67
 app/admin/internal/service/token/=67
+app/admin/internal/service/tree/=92
 app/admin/internal/service/user/=71
 app/job/internal/service/config/=6
 app/job/internal/service/job/=67
