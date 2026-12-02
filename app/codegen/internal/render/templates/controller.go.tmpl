@@ -195,6 +195,31 @@ func (c *{{.GoName}}Controller) Export(ctx context.Context, req *v1.ExportReq) (
 }
 {{- end}}
 
+{{- if .HasBatch}}
+
+func (c *{{.GoName}}Controller) BatchDelete(ctx context.Context, req *v1.BatchDeleteReq) (*v1.BatchDeleteRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:delete"); err != nil {
+		return nil, err
+	}
+	affected, err := c.service.BatchDelete(ctx, req.Ids)
+	if err != nil {
+		return nil, err
+	}
+	return &v1.BatchDeleteRes{Affected: affected}, nil
+}
+
+func (c *{{.GoName}}Controller) BatchUpdate(ctx context.Context, req *v1.BatchUpdateReq) (*v1.BatchUpdateRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:batch"); err != nil {
+		return nil, err
+	}
+	affected, err := c.service.BatchUpdate(ctx, req.Ids, req.{{.BatchField.GoName}})
+	if err != nil {
+		return nil, err
+	}
+	return &v1.BatchUpdateRes{Affected: affected}, nil
+}
+{{- end}}
+
 func to{{.GoName}}Item(item svc.View) v1.Item {
 {{- if .Tree}}
 	result := v1.Item{

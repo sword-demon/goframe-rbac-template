@@ -99,3 +99,22 @@ type ExportReq struct {
 }
 
 type ExportRes struct{}
+
+type BatchDeleteReq struct {
+	g.Meta `path:"/contacts/batch-delete" method:"post" tags:"Contact" summary:"批量删除联系人"`
+	Ids    []int64 `json:"ids" v:"required" dc:"要删除的记录"`
+}
+
+type BatchDeleteRes struct {
+	Affected int `json:"affected"`
+}
+
+type BatchUpdateReq struct {
+	g.Meta `path:"/contacts/batch-update" method:"post" tags:"Contact" summary:"批量更新联系人"`
+	Ids    []int64 `json:"ids" v:"required" dc:"要更新的记录"`
+	Status int     `json:"status" dc:"状态"`
+}
+
+type BatchUpdateRes struct {
+	Affected int `json:"affected"`
+}

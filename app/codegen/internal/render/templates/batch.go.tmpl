@@ -1,0 +1,148 @@
+package {{.GoPackage}}
+
+import (
+	"context"
+{{- if .BatchField.IsDict}}
+	"fmt"
+	"strconv"
+{{- end}}
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
+	"github.com/gogf/gf/v2/frame/g"
+
+	"{{.ImportPrefix}}/app/admin/internal/consts"
+	"{{.ImportPrefix}}/app/admin/internal/dao"
+	"{{.ImportPrefix}}/app/admin/internal/model/do"
+	"{{.ImportPrefix}}/app/admin/internal/service/batch"
+{{- if or .DataScope .BatchField.IsDict}}
+	"{{.ImportPrefix}}/app/admin/internal/service/container"
+{{- end}}
+{{- if .BatchField.IsSwitch}}
+	"{{.ImportPrefix}}/app/admin/internal/service/refdata"
+{{- end}}
+{{- if .DataScope}}
+	"{{.ImportPrefix}}/app/admin/internal/service/scope"
+{{- end}}
+{{- if .Tree}}
+	"{{.ImportPrefix}}/app/admin/internal/service/tree"
+{{- end}}
+)
+
+// batchScope returns the module's model narrowed to the actor's data scope, so
+// a batch can only touch the rows the actor may see. A row outside the scope
+// looks the same as a missing row.
+func (s *Service) batchScope(ctx context.Context) (*gdb.Model, error) {
+	model := dao.{{.TableGoName}}.Ctx(ctx)
+{{- if .DataScope}}
+	if container.Scope != nil {
+		scoped, err := container.Scope.Apply(ctx, model, scope.Resource("{{.Module}}"))
+		if err != nil {
+			return nil, err
+		}
+		model = scoped
+	}
+{{- end}}
+	return model, nil
+}
+
+// batchRowExists reports whether id is a row the actor may operate on.
+func (s *Service) batchRowExists(ctx context.Context, id int64) error {
+	model, err := s.batchScope(ctx)
+	if err != nil {
+		return err
+	}
+	count, err := model.Where(dao.{{.TableGoName}}.Columns().Id, id).Count()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return gerror.NewCode(consts.CodeNotFound, "记录不存在")
+	}
+	return nil
+}
+
+// BatchDelete deletes every id. The whole batch runs in one transaction and
+// reuses the single-row delete rule, so a tree node that still has children
+// rolls the batch back.
+func (s *Service) BatchDelete(ctx context.Context, ids []int64) (int, error) {
+	return batch.Run(ctx, g.DB(), batch.Request{
+		IDs:      ids,
+		Resource: "{{.Module}}",
+		Action:   "{{.Module}}.batch_delete",
+		Audit:    {{.Audit}},
+		Apply: func(ctx context.Context, id int64) error {
+			if err := s.batchRowExists(ctx, id); err != nil {
+				return err
+			}
+{{- if .Tree}}
+			hasChildren, err := tree.HasChildren(ctx, dao.{{.TableGoName}}.Ctx(ctx), dao.{{.TableGoName}}.Columns().{{.Tree.ParentGoName}}, id)
+			if err != nil {
+				return err
+			}
+			if hasChildren {
+				return gerror.NewCode(consts.CodeTreeHasChildren, "存在子节点，不能删除")
+			}
+{{- end}}
+			if _, err := dao.{{.TableGoName}}.Ctx(ctx).
+				Where(dao.{{.TableGoName}}.Columns().Id, id).
+				Delete(); err != nil {
+				return err
+			}
+			return nil
+		},
+	})
+}
+
+// BatchUpdate sets {{.BatchField.Column}} on every id. The value must be one of
+// the field's options, and the whole batch runs in one transaction.
+func (s *Service) BatchUpdate(ctx context.Context, ids []int64, value {{.BatchField.GoType}}) (int, error) {
+{{- if .BatchField.IsSwitch}}
+	if err := refdata.ValidateStatus({{if eq .BatchField.GoType "int"}}value{{else}}int(value){{end}}); err != nil {
+		return 0, err
+	}
+{{- else if .BatchField.IsDict}}
+	if err := validateBatchValue(ctx, value); err != nil {
+		return 0, err
+	}
+{{- end}}
+	return batch.Run(ctx, g.DB(), batch.Request{
+		IDs:      ids,
+		Resource: "{{.Module}}",
+		Action:   "{{.Module}}.batch_update",
+		Audit:    {{.Audit}},
+		Apply: func(ctx context.Context, id int64) error {
+			if err := s.batchRowExists(ctx, id); err != nil {
+				return err
+			}
+			if _, err := dao.{{.TableGoName}}.Ctx(ctx).
+				Where(dao.{{.TableGoName}}.Columns().Id, id).
+				Data(do.{{.TableGoName}}{ {{.BatchField.GoName}}: value }).
+				Update(); err != nil {
+				return err
+			}
+			return nil
+		},
+	})
+}
+{{- if .BatchField.IsDict}}
+
+// validateBatchValue accepts only a value the dictionary currently lists, so a
+// batch update cannot write a status the screen would not offer.
+func validateBatchValue(ctx context.Context, value {{.BatchField.GoType}}) error {
+	if container.Dict == nil {
+		return gerror.NewCode(consts.CodeInternalError, "字典未初始化")
+	}
+	lookup, err := container.Dict.Lookup(ctx, "{{.BatchField.Dict}}")
+	if err != nil {
+		return err
+	}
+	raw := {{if .BatchField.DictNumeric}}strconv.FormatInt(int64(value), 10){{else}}value{{end}}
+	for _, item := range lookup.Items {
+		if item.Value == raw {
+			return nil
+		}
+	}
+	return gerror.NewCode(consts.CodeValidationFailed, fmt.Sprintf("{{.BatchField.Label}}取值不在字典范围内"))
+}
+{{- end}}

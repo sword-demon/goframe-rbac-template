@@ -39,9 +39,16 @@
 {{- if .HasExport}}
         <el-button v-permission="'{{.Module}}:export'" type="warning" plain @click="exportRows">导出{{.MenuName}}</el-button>
 {{- end}}
+{{- if .HasBatch}}
+        <el-button v-permission="'{{.Module}}:delete'" type="danger" plain :disabled="selected.length === 0" @click="batchRemove">批量删除</el-button>
+        <el-button v-permission="'{{.Module}}:batch'" type="primary" plain :disabled="selected.length === 0" @click="openBatchUpdate">批量更新</el-button>
+{{- end}}
       </div>
 
-      <el-table v-loading="loading" :data="rows" stripe{{if .Tree}} row-key="id" :tree-props="{ children: 'children' }" default-expand-all{{end}}>
+      <el-table v-loading="loading" :data="rows" stripe{{if .Tree}} row-key="id" :tree-props="{ children: 'children' }" default-expand-all{{end}}{{if .HasBatch}} @selection-change="onSelectionChange"{{end}}>
+{{- if .HasBatch}}
+        <el-table-column type="selection" width="48" />
+{{- end}}
 {{- range .ListFields}}
 {{- if eq .Control "switch"}}
         <el-table-column label="{{.Label}}" width="100">
@@ -199,6 +206,29 @@
       <p class="hint">共 <span v-text="importTotalErrors" /> 处问题，最多展示前 100 条。</p>
     </el-dialog>
 {{- end}}
+{{- if .HasBatch}}
+
+    <el-dialog v-model="batchVisible" title="批量更新{{.BatchField.Label}}" width="420px">
+      <el-form label-width="80px">
+        <el-form-item label="{{.BatchField.Label}}">
+{{- if .BatchField.IsDict}}
+          <el-select v-model="batchValue" placeholder="{{.BatchField.Label}}">
+            <el-option v-for="option in dictOptions['{{.BatchField.JSONName}}']" :key="option.value" :label="option.label" :value="option.value" />
+          </el-select>
+{{- else}}
+          <el-select v-model="batchValue" placeholder="{{.BatchField.Label}}">
+            <el-option label="启用" :value="1" />
+            <el-option label="禁用" :value="0" />
+          </el-select>
+{{- end}}
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchSaving" @click="confirmBatchUpdate">确定</el-button>
+      </template>
+    </el-dialog>
+{{- end}}
   </div>
 </template>
 
@@ -246,6 +276,16 @@ interface Filters {
 
 const loading = ref(false)
 const saving = ref(false)
+{{- if .HasBatch}}
+const selected = ref<{{.GoName}}Item[]>([])
+const batchVisible = ref(false)
+const batchSaving = ref(false)
+const batchValue = ref<{{.BatchField.TSType}}>({{.BatchField.ZeroValue}})
+
+function onSelectionChange(rows: {{.GoName}}Item[]) {
+  selected.value = rows
+}
+{{- end}}
 const rows = ref<{{.GoName}}Item[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -490,6 +530,42 @@ async function remove(row: {{.GoName}}Item) {
     }
   }
 }
+{{- if .HasBatch}}
+
+async function batchRemove() {
+  try {
+    await ElMessageBox.confirm(`确认删除选中的 ${selected.value.length} 条{{.MenuName}}？`, '批量删除', { type: 'warning' })
+    await {{.ClientName}}.batchDelete(selected.value.map((row) => row.id))
+    ElMessage.success('已删除')
+    selected.value = []
+    await load()
+  } catch (e) {
+    if (e instanceof Error) {
+      ElMessage.error(e.message)
+    }
+  }
+}
+
+function openBatchUpdate() {
+  batchValue.value = {{.BatchField.ZeroValue}}
+  batchVisible.value = true
+}
+
+async function confirmBatchUpdate() {
+  batchSaving.value = true
+  try {
+    await {{.ClientName}}.batchUpdate(selected.value.map((row) => row.id), batchValue.value)
+    ElMessage.success('已更新')
+    batchVisible.value = false
+    selected.value = []
+    await load()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '更新失败')
+  } finally {
+    batchSaving.value = false
+  }
+}
+{{- end}}
 {{- if .HasImport}}
 
 const importVisible = ref(false)

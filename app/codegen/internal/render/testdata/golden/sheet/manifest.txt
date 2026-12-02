@@ -5,4 +5,5 @@ app/admin/internal/boot/generated_contact.go	generated-owned
 web/src/api/generated/contact.ts	generated-owned
 web/src/views/system/contact/index.vue	scaffold-once
 app/admin/internal/service/contact/sheet.go	scaffold-once
+app/admin/internal/service/contact/batch.go	scaffold-once
 app/admin/internal/service/scope/generated_contact.go	generated-owned

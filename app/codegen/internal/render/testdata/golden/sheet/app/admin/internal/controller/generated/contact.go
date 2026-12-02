@@ -164,6 +164,28 @@ func (c *ContactController) Export(ctx context.Context, req *v1.ExportReq) (*v1.
 	return nil, nil
 }
 
+func (c *ContactController) BatchDelete(ctx context.Context, req *v1.BatchDeleteReq) (*v1.BatchDeleteRes, error) {
+	if err := authz.Require(ctx, "contact:delete"); err != nil {
+		return nil, err
+	}
+	affected, err := c.service.BatchDelete(ctx, req.Ids)
+	if err != nil {
+		return nil, err
+	}
+	return &v1.BatchDeleteRes{Affected: affected}, nil
+}
+
+func (c *ContactController) BatchUpdate(ctx context.Context, req *v1.BatchUpdateReq) (*v1.BatchUpdateRes, error) {
+	if err := authz.Require(ctx, "contact:batch"); err != nil {
+		return nil, err
+	}
+	affected, err := c.service.BatchUpdate(ctx, req.Ids, req.Status)
+	if err != nil {
+		return nil, err
+	}
+	return &v1.BatchUpdateRes{Affected: affected}, nil
+}
+
 func toContactItem(item svc.View) v1.Item {
 	return v1.Item{
 		Id:          item.Id,

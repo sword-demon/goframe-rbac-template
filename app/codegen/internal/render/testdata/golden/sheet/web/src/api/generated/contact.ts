@@ -38,4 +38,10 @@ export const contactApi = {
   exportData(params: Record<string, unknown>) {
     return http.get<never, Blob>('/contacts/export', { params, responseType: 'blob' })
   },
+  batchDelete(ids: number[]) {
+    return http.post<never, { affected: number }>('/contacts/batch-delete', { ids })
+  },
+  batchUpdate(ids: number[], status: number) {
+    return http.post<never, { affected: number }>('/contacts/batch-update', { ids, status })
+  },
 }

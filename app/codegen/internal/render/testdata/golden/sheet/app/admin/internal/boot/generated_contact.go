@@ -56,6 +56,7 @@ func seedContact(ctx context.Context, _ gdb.TX) error {
 		{code: "contact:delete", name: "删除联系人"},
 		{code: "contact:import", name: "导入联系人"},
 		{code: "contact:export", name: "导出联系人"},
+		{code: "contact:batch", name: "批量更新联系人"},
 	}
 	for i, action := range actions {
 		if _, err = ensurePermission(ctx, permissionSeed{

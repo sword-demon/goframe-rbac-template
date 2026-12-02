@@ -66,9 +66,6 @@ func Files(s spec.Spec, table schema.Table, children map[string]schema.Table, im
 // overrideDir whose base name matches a built-in template replaces it, so a
 // team can pin its own style without editing the generator.
 func FilesWithOverrides(s spec.Spec, table schema.Table, children map[string]schema.Table, importPrefix, overrideDir string) ([]File, error) {
-	if err := ensureCapabilitiesRendered(s); err != nil {
-		return nil, err
-	}
 	model, err := buildModel(s, table, children, importPrefix)
 	if err != nil {
 		return nil, err
@@ -100,6 +97,13 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, children map[string]sch
 		outputs = append(outputs, outputFile{
 			path:     path.Join("app/admin/internal/service", model.GoPackage, "sheet.go"),
 			template: "sheet.go.tmpl",
+			kind:     ScaffoldOnce,
+		})
+	}
+	if model.HasBatch {
+		outputs = append(outputs, outputFile{
+			path:     path.Join("app/admin/internal/service", model.GoPackage, "batch.go"),
+			template: "batch.go.tmpl",
 			kind:     ScaffoldOnce,
 		})
 	}
@@ -140,21 +144,6 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, children map[string]sch
 		files = append(files, File{Path: output.path, Kind: output.kind, Content: content})
 	}
 	return files, nil
-}
-
-// ensureCapabilitiesRendered guards the incremental delivery of v1.5: a spec
-// may declare a capability before the ticket that renders it has landed, but
-// generation must fail loudly instead of writing a module that silently lacks
-// it. Each ticket removes its own entry.
-func ensureCapabilitiesRendered(s spec.Spec) error {
-	var pending []string
-	if s.BatchField != "" {
-		pending = append(pending, "batchField")
-	}
-	if len(pending) > 0 {
-		return fmt.Errorf("模块 %s 声明了尚未实现的能力 %v；对应 v1.5 票完成前不能生成", s.Module, pending)
-	}
-	return nil
 }
 
 // Model is the template input. Everything the templates branch on is decided
@@ -232,6 +221,12 @@ type Model struct {
 	// DeptScope reports a department data scope, which an import checks the
 	// resolved department against.
 	DeptScope bool
+	// HasBatch renders the batch capability: batch delete and a batch update of
+	// the one field BatchField names.
+	HasBatch bool
+	// BatchField is the field a batch update may change. It is a switch or a
+	// dictionary field, so its options are already known to the view.
+	BatchField *FieldModel
 }
 
 // TreeModel is the tree capability of a module. The parent column itself is
@@ -310,26 +305,28 @@ type SeedAction struct {
 
 // FieldModel is one spec field joined with its physical column.
 type FieldModel struct {
-	Column         string
-	GoName         string
-	JSONName       string
-	GoType         string
-	TSType         string
-	Control        string
-	Label          string
-	Required       bool
-	MaxLength      int
-	List           bool
-	Form           bool
-	Query          string
-	QueryGoType    string
-	ZeroValue      string
-	FilterZero     string
-	DefaultTag     string
-	ValidationTag  string
-	IsString       bool
-	IsTime         bool
-	IsStatus       bool
+	Column        string
+	GoName        string
+	JSONName      string
+	GoType        string
+	TSType        string
+	Control       string
+	Label         string
+	Required      bool
+	MaxLength     int
+	List          bool
+	Form          bool
+	Query         string
+	QueryGoType   string
+	ZeroValue     string
+	FilterZero    string
+	DefaultTag    string
+	ValidationTag string
+	IsString      bool
+	IsTime        bool
+	IsStatus      bool
+	// IsSwitch reports the 0/1 switch control, whether or not the column is named status.
+	IsSwitch       bool
 	IsDict         bool
 	Dict           string
 	DictNumeric    bool
@@ -485,6 +482,19 @@ func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Tabl
 	}
 	model.HasImport = s.Import
 	model.HasExport = s.Export
+	if s.BatchField != "" {
+		for i := range model.Fields {
+			if model.Fields[i].Column != s.BatchField {
+				continue
+			}
+			model.HasBatch = true
+			model.BatchField = &model.Fields[i]
+			break
+		}
+		if !model.HasBatch {
+			return Model{}, fmt.Errorf("batchField %q 不是规格字段", s.BatchField)
+		}
+	}
 	model.DeptScope = s.DataScope == "dept"
 	// The import writes the writable columns; the export writes the listed
 	// ones. Both exclude id, timestamps and soft-delete columns, because those
@@ -721,6 +731,9 @@ func seedActions(s spec.Spec) []SeedAction {
 	if s.Export {
 		actions = append(actions, SeedAction{Code: s.Module + ":export", Name: "导出" + s.Menu.Name})
 	}
+	if s.BatchField != "" {
+		actions = append(actions, SeedAction{Code: s.Module + ":batch", Name: "批量更新" + s.Menu.Name})
+	}
 	return actions
 }
 
@@ -746,6 +759,7 @@ func buildField(field spec.Field, column schema.Column, kind schema.Kind) (Field
 		IsString:       isString,
 		IsTime:         isTime,
 		IsStatus:       field.Column == "status",
+		IsSwitch:       field.Control == "switch",
 		RequiredString: field.Required && isString,
 		IsDept:         field.Control == "dept",
 	}
