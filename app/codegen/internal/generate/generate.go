@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/project"
 	"github.com/sword-demon/goframe-rbac-template/app/codegen/internal/render"
@@ -66,7 +67,7 @@ func Generate(ctx context.Context, loader TableLoader, root, module string, forc
 	if err != nil {
 		return Result{}, err
 	}
-	files, err := render.FilesWithOverrides(loaded, table, prefix, filepath.Join(root, "app", "codegen", "overrides"))
+	files, err := render.FilesWithOverrides(loaded, table, children, prefix, filepath.Join(root, "app", "codegen", "overrides"))
 	if err != nil {
 		return Result{}, err
 	}
@@ -157,17 +158,25 @@ func (r ExecRunner) Run(ctx context.Context, dir, name string, args ...string) e
 	return cmd.Run()
 }
 
-// EnsureDAO runs gf gen dao when the table's DAO does not exist yet. The DAO is
-// GoFrame-generated and never hand-written.
-func EnsureDAO(ctx context.Context, runner Runner, root, table, dsn string) error {
-	path := filepath.Join(root, "app", "admin", "internal", "dao", table+".go")
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	} else if !os.IsNotExist(err) {
-		return err
+// EnsureDAO runs gf gen dao for tables whose DAO does not exist yet, including
+// the child tables of an aggregate. The DAO is GoFrame-generated and never
+// hand-written.
+func EnsureDAO(ctx context.Context, runner Runner, root, dsn string, tables ...string) error {
+	var missing []string
+	for _, table := range tables {
+		path := filepath.Join(root, "app", "admin", "internal", "dao", table+".go")
+		if _, err := os.Stat(path); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		missing = append(missing, table)
 	}
-	if err := runner.Run(ctx, filepath.Join(root, "app", "admin"), "gf", "gen", "dao", "-l", dsn, "-t", table, "-c"); err != nil {
-		return fmt.Errorf("运行 gf gen dao 失败（请安装 gf CLI 或手工执行 `cd app/admin && gf gen dao -l %q -t %s -c`）: %w", dsn, table, err)
+	if len(missing) == 0 {
+		return nil
+	}
+	if err := runner.Run(ctx, filepath.Join(root, "app", "admin"), "gf", "gen", "dao", "-l", dsn, "-t", strings.Join(missing, ","), "-c"); err != nil {
+		return fmt.Errorf("运行 gf gen dao 失败（请安装 gf CLI 或手工执行 `cd app/admin && gf gen dao -l %q -t %s -c`）: %w", dsn, strings.Join(missing, ","), err)
 	}
 	return nil
 }

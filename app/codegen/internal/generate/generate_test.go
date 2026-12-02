@@ -265,11 +265,14 @@ func TestEnsureDAOAndBuild(t *testing.T) {
 	root := t.TempDir()
 	runner := &recordingRunner{}
 
-	if err := EnsureDAO(context.Background(), runner, root, "sys_demo", "mysql:root"); err != nil {
+	if err := EnsureDAO(context.Background(), runner, root, "mysql:root", "sys_demo", "sys_demo_item"); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.calls) != 1 || !strings.Contains(runner.calls[0], "gf gen dao") {
 		t.Fatalf("calls = %v, want gf gen dao", runner.calls)
+	}
+	if !strings.Contains(runner.calls[0], "sys_demo,sys_demo_item") {
+		t.Fatalf("calls = %v, want both missing tables in one run", runner.calls)
 	}
 
 	daoDir := filepath.Join(root, "app/admin/internal/dao")
@@ -280,7 +283,7 @@ func TestEnsureDAOAndBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner.calls = nil
-	if err := EnsureDAO(context.Background(), runner, root, "sys_demo", "mysql:root"); err != nil {
+	if err := EnsureDAO(context.Background(), runner, root, "mysql:root", "sys_demo"); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.calls) != 0 {

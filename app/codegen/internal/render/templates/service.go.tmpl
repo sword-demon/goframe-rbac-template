@@ -11,6 +11,9 @@ import (
 	"strings"
 {{- end}}
 
+{{if .HasDetails}}
+	"github.com/gogf/gf/v2/database/gdb"
+{{- end}}
 	"github.com/gogf/gf/v2/errors/gerror"
 
 	"{{.ImportPrefix}}/app/admin/internal/consts"
@@ -21,9 +24,12 @@ import (
 	"{{.ImportPrefix}}/app/admin/internal/service/container"
 {{- end}}
 	"{{.ImportPrefix}}/app/admin/internal/service/dberr"
-{{- if .HasMasked}}
+{{- if .MasterHasMasked}}
 	"{{.ImportPrefix}}/app/admin/internal/service/authz"
 	"{{.ImportPrefix}}/app/admin/internal/service/mask"
+{{- end}}
+{{- if .HasDetails}}
+	"{{.ImportPrefix}}/app/admin/internal/service/aggregate"
 {{- end}}
 	"{{.ImportPrefix}}/app/admin/internal/service/refdata"
 {{- if .DataScope}}
@@ -38,6 +44,9 @@ type View struct {
 	Id int64 `json:"id"`
 {{- range .ItemFields}}
 	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.ViewType}} `json:"{{.JSONName}}"`
 {{- end}}
 {{- if .HasCreatedAt}}
 	CreatedAt string `json:"createdAt"`
@@ -61,11 +70,17 @@ type CreateInput struct {
 {{- range .FormFields}}
 	{{.GoName}} {{.GoType}}
 {{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.InputType}}
+{{- end}}
 }
 
 type UpdateInput struct {
 {{- range .FormFields}}
 	{{.GoName}} {{.GoType}}
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.InputType}}
 {{- end}}
 }
 
@@ -123,8 +138,27 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 {{- end}}
 	views := make([]View, 0, len(rows))
 	for _, row := range rows {
-		views = append(views, toView(row{{if .HasMasked}}, unmask{{end}}))
+		views = append(views, toView(row{{if .MasterHasMasked}}, unmask{{end}}))
 	}
+{{- if .HasDetails}}
+	if len(views) > 0 {
+		ids := make([]int64, 0, len(views))
+		for _, view := range views {
+			ids = append(ids, view.Id)
+		}
+{{- range .Details}}
+		{{.JSONName}}Rows, err := {{.LoadFunc}}(ctx, ids)
+		if err != nil {
+			return 0, nil, err
+		}
+{{- end}}
+		for i := range views {
+{{- range .Details}}
+			views[i].{{.GoName}} = {{.JSONName}}Rows[views[i].Id]
+{{- end}}
+		}
+	}
+{{- end}}
 {{- if .HasMasked}}
 	if unmask && len(views) > 0 {
 		s.recordSensitiveView(ctx, "list", len(views))
@@ -167,6 +201,46 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		return 0, gerror.NewCode(consts.CodeForbidden, "部门超出数据权限范围")
 	}
 {{- end}}
+{{- if .HasDetails}}
+	var id int64
+	err := dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		created, err := dao.{{.TableGoName}}.Ctx(ctx).Data(do.{{.TableGoName}}{
+{{- range .FormFields}}
+			{{.GoName}}: input.{{.GoName}},
+{{- end}}
+{{- if .ScopeFix}}
+{{- if .HasCreatedBy}}
+			CreatedBy: actor.ID,
+{{- end}}
+{{- end}}
+		}).InsertAndGetId()
+		if err != nil {
+			if dberr.IsDuplicateKey(err) {
+				return gerror.NewCode(consts.CodeConflict, "记录已存在")
+			}
+			return err
+		}
+		id = created
+		summary, err := aggregate.Save(ctx, id, []aggregate.Child{
+{{- range .Details}}
+			{{.ChildFunc}}(ctx, id, input.{{.GoName}}),
+{{- end}}
+		})
+		if err != nil {
+			return err
+		}
+{{- if .Audit}}
+		if container.Audit != nil {
+			container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.create", id, summary)
+		}
+{{- end}}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
+{{- else}}
 	id, err := dao.{{.TableGoName}}.Ctx(ctx).Data(do.{{.TableGoName}}{
 {{- range .FormFields}}
 		{{.GoName}}: input.{{.GoName}},
@@ -189,6 +263,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	}
 {{- end}}
 	return id, nil
+{{- end}}
 }
 
 func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error {
@@ -212,6 +287,9 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 		return err
 	}
 {{- end}}
+{{- if .HasDetails}}
+	return dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+{{- end}}
 	data := do.{{.TableGoName}}{}
 {{- range .FormFields}}
 {{- if not (and $.ScopeFix .IsDept)}}
@@ -234,18 +312,58 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 		}
 		return err
 	}
+{{- if .HasDetails}}
+	summary, err := aggregate.Save(ctx, id, []aggregate.Child{
+{{- range .Details}}
+		{{.ChildFunc}}(ctx, id, input.{{.GoName}}),
+{{- end}}
+	})
+	if err != nil {
+		return err
+	}
+{{- if .Audit}}
+	if container.Audit != nil {
+		container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.update", id, summary)
+	}
+{{- end}}
+	return nil
+	})
+{{- else}}
 {{- if .Audit}}
 	if container.Audit != nil {
 		container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.update", id, nil)
 	}
 {{- end}}
 	return nil
+{{- end}}
 }
 
 func (s *Service) Delete(ctx context.Context, id int64) error {
 	if _, err := s.ensureExists(ctx, id); err != nil {
 		return err
 	}
+{{- if .HasDetails}}
+	return dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if err := aggregate.DeleteChildren(ctx, id, []aggregate.Child{
+{{- range .Details}}
+			{{.ChildFunc}}(ctx, id, nil),
+{{- end}}
+		}); err != nil {
+			return err
+		}
+		if _, err := dao.{{.TableGoName}}.Ctx(ctx).
+			Where(dao.{{.TableGoName}}.Columns().Id, id).
+			Delete(); err != nil {
+			return err
+		}
+{{- if .Audit}}
+		if container.Audit != nil {
+			container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.delete", id, nil)
+		}
+{{- end}}
+		return nil
+	})
+{{- else}}
 	_, err := dao.{{.TableGoName}}.Ctx(ctx).
 		Where(dao.{{.TableGoName}}.Columns().Id, id).
 		Delete()
@@ -258,6 +376,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	}
 {{- end}}
 	return nil
+{{- end}}
 }
 
 func (s *Service) ensureExists(ctx context.Context, id int64) (*entity.{{.TableGoName}}, error) {
@@ -273,12 +392,14 @@ func (s *Service) ensureExists(ctx context.Context, id int64) (*entity.{{.TableG
 	return &row, nil
 }
 
-{{if .HasMasked}}
+{{if .MasterHasMasked}}
 func canUnmask(ctx context.Context) bool {
 	allowed, err := authz.Can(ctx, "sensitive:view")
 	return err == nil && allowed
 }
 
+{{end}}
+{{- if .HasMasked}}
 func (s *Service) recordSensitiveView(ctx context.Context, view string, count int) {
 	if container.Audit == nil {
 		return
@@ -290,7 +411,7 @@ func (s *Service) recordSensitiveView(ctx context.Context, view string, count in
 }
 
 {{end}}
-func toView(row entity.{{.TableGoName}}{{if .HasMasked}}, unmask bool{{end}}) View {
+func toView(row entity.{{.TableGoName}}{{if .MasterHasMasked}}, unmask bool{{end}}) View {
 {{- range .ItemFields}}
 {{- if .IsMasked}}
 	{{.GoName}} := row.{{.GoName}}

@@ -33,7 +33,7 @@ func demoSpec(t *testing.T) (spec.Spec, schema.Table) {
 
 func TestFilesForDemo(t *testing.T) {
 	s, table := demoSpec(t)
-	files, err := Files(s, table, "example.com/project")
+	files, err := Files(s, table, nil, "example.com/project")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -140,9 +140,155 @@ func richSpec(t *testing.T) (spec.Spec, schema.Table) {
 	return derived, table
 }
 
+// aggregateSpec builds a version-2 master-detail module: a contract with an
+// item child (sort, timestamps, soft delete) and an attachment child (masked
+// phone, no soft delete). Both children are derived from their tables and
+// declared as details in spec order.
+func aggregateSpec(t *testing.T) (spec.Spec, schema.Table, map[string]schema.Table) {
+	t.Helper()
+	master := schema.Table{
+		Name:    "sys_contract",
+		Comment: "合同",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "name", DBType: "varchar", Length: 64, Comment: "合同名称"},
+			{Name: "counterparty", DBType: "varchar", Length: 64, Comment: "对方单位", HasDefault: true},
+			{Name: "amount", DBType: "decimal", Comment: "金额", HasDefault: true, Default: "0"},
+			{Name: "status", DBType: "tinyint", Comment: "状态", HasDefault: true, Default: "1"},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+	item := schema.Table{
+		Name:    "sys_contract_item",
+		Comment: "合同明细",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "contract_id", DBType: "bigint", Comment: "合同"},
+			{Name: "name", DBType: "varchar", Length: 64, Comment: "名称"},
+			{Name: "qty", DBType: "int", Comment: "数量", HasDefault: true, Default: "1"},
+			{Name: "price", DBType: "decimal", Comment: "单价", HasDefault: true, Default: "0"},
+			{Name: "sort", DBType: "int", Comment: "排序", HasDefault: true, Default: "0"},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+	attachment := schema.Table{
+		Name:    "sys_contract_attachment",
+		Comment: "合同附件",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "contract_id", DBType: "bigint", Comment: "合同"},
+			{Name: "file_name", DBType: "varchar", Length: 128, Comment: "文件名"},
+			{Name: "phone", DBType: "varchar", Length: 32, Comment: "联系电话", HasDefault: true},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+		},
+	}
+	derived, problems := spec.Derive(master, "contract")
+	if spec.HasErrors(problems) {
+		t.Fatalf("derive: %+v", problems)
+	}
+	derived.Version = 2
+	derived.Audit = true
+	for _, child := range []schema.Table{item, attachment} {
+		fields, problems := spec.Derive(child, spec.ModuleFromTable(child.Name))
+		if spec.HasErrors(problems) {
+			t.Fatalf("derive %s: %+v", child.Name, problems)
+		}
+		kept := make([]spec.Field, 0, len(fields.Fields))
+		for _, field := range fields.Fields {
+			if field.Column == "contract_id" {
+				continue
+			}
+			if child.Name == attachment.Name && field.Column == "phone" {
+				field.Mask = "phone"
+			}
+			kept = append(kept, field)
+		}
+		derived.Details = append(derived.Details, spec.Detail{
+			Table:      child.Name,
+			ForeignKey: "contract_id",
+			Fields:     kept,
+		})
+	}
+	return derived, master, map[string]schema.Table{
+		item.Name:       item,
+		attachment.Name: attachment,
+	}
+}
+
+func TestFilesForAggregate(t *testing.T) {
+	s, table, children := aggregateSpec(t)
+	files, err := Files(s, table, children, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if len(files) != 8 {
+		t.Fatalf("files = %d, want 8 (two child services)", len(files))
+	}
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+	for _, path := range []string{
+		"app/admin/internal/service/contract/contract-item.go",
+		"app/admin/internal/service/contract/contract-attachment.go",
+	} {
+		if _, ok := byPath[path]; !ok {
+			t.Fatalf("missing %s in %v", path, byPath)
+		}
+	}
+
+	service := byPath["app/admin/internal/service/contract/contract.go"].Content
+	assertContains(t, service, `aggregate.Save(ctx, id, []aggregate.Child{`)
+	assertContains(t, service, `aggregate.DeleteChildren(ctx, id, []aggregate.Child{`)
+	assertContains(t, service, `childContractItem(ctx, id, input.ContractItem)`)
+	assertContains(t, service, `loadContractItem(ctx, ids)`)
+	assertContains(t, service, `views[i].ContractItem = contractItemRows[views[i].Id]`)
+	assertContains(t, service, `dao.SysContract.Transaction(ctx`)
+	assertContains(t, service, `container.Audit.RecordFor(ctx, "contract", "contract.create", id, summary)`)
+
+	item := byPath["app/admin/internal/service/contract/contract-item.go"].Content
+	assertContains(t, item, `ForeignKey: dao.SysContractItem.Columns().ContractId`)
+	assertContains(t, item, `OrderAsc(dao.SysContractItem.Columns().Sort)`)
+	assertContains(t, item, `aggregate.Row{ID: row.Id, Data: data}`)
+	assertAbsent(t, item, "if row.Id != 0 {")
+
+	attachment := byPath["app/admin/internal/service/contract/contract-attachment.go"].Content
+	assertContains(t, attachment, `mask.Phone(Phone)`)
+	assertContains(t, attachment, `func canUnmask(ctx context.Context) bool`)
+	assertContains(t, attachment, `if row.Phone == "" {`)
+	assertContains(t, attachment, `data.Phone = nil`)
+	assertContains(t, attachment, `if row.Id != 0 {`)
+
+	api := byPath["app/admin/api/contract/v1/contract.go"].Content
+	assertContains(t, api, `[]ContractItemReq`)
+	assertContains(t, api, `[]ContractAttachmentReq`)
+	assertAbsent(t, api, "contractId")
+
+	view := byPath["web/src/views/system/contract/index.vue"].Content
+	assertContains(t, view, `<el-tab-pane label="合同明细">`)
+	assertContains(t, view, `<el-tab-pane label="合同附件">`)
+	assertContains(t, view, `form.contractItem = (row.contractItem ?? [])`)
+	assertContains(t, view, `function addContractItem()`)
+	assertContains(t, view, `width="900px"`)
+	assertAbsent(t, view, "contractId")
+
+	client := byPath["web/src/api/generated/contract.ts"].Content
+	assertContains(t, client, `export interface ContractItemItem`)
+	assertContains(t, client, `contractItem: ContractItemItem[]`)
+
+	if byPath["app/admin/api/contract/v1/contract.go"].Kind != ScaffoldOnce {
+		t.Fatal("aggregate api must stay scaffold-once")
+	}
+}
+
 func TestFilesForRichSpec(t *testing.T) {
 	s, table := richSpec(t)
-	files, err := Files(s, table, "example.com/project")
+	files, err := Files(s, table, nil, "example.com/project")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}

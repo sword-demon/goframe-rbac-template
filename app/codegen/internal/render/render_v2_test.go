@@ -43,7 +43,7 @@ func scopedV2Spec(t *testing.T) (spec.Spec, schema.Table) {
 
 func TestV2ScopeFixWritesCreatorAndDepartment(t *testing.T) {
 	s, table := scopedV2Spec(t)
-	files, err := Files(s, table, "example.com/project")
+	files, err := Files(s, table, nil, "example.com/project")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestV1ScopeKeepsOriginalOutput(t *testing.T) {
 		schema.Column{Name: "dept_id", DBType: "bigint", HasDefault: true, Default: "0"},
 		schema.Column{Name: "created_by", DBType: "bigint", HasDefault: true, Default: "0"},
 	)
-	files, err := Files(s, table, "example.com/project")
+	files, err := Files(s, table, nil, "example.com/project")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestRenderRejectsUnimplementedCapabilities(t *testing.T) {
 	s, table := demoSpec(t)
 	s.Version = 2
 	s.Import = true
-	if _, err := Files(s, table, "example.com/project"); err == nil || !strings.Contains(err.Error(), "尚未实现") {
+	if _, err := Files(s, table, nil, "example.com/project"); err == nil || !strings.Contains(err.Error(), "尚未实现") {
 		t.Fatalf("err = %v, want an unimplemented-capability error", err)
 	}
 }

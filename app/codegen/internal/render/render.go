@@ -44,22 +44,32 @@ type outputFile struct {
 	path     string
 	template string
 	kind     Kind
+	// data overrides the module model for templates rendered per child table.
+	data any
+}
+
+// DetailView is the template input of one child service file: the module model
+// plus the child it belongs to.
+type DetailView struct {
+	Model  Model
+	Detail DetailModel
 }
 
 // Files renders every artifact for a module. importPrefix is the module path
-// from go.mod, used in generated Go imports.
-func Files(s spec.Spec, table schema.Table, importPrefix string) ([]File, error) {
-	return FilesWithOverrides(s, table, importPrefix, "")
+// from go.mod, used in generated Go imports. children holds the child tables an
+// aggregate spec declares, keyed by table name.
+func Files(s spec.Spec, table schema.Table, children map[string]schema.Table, importPrefix string) ([]File, error) {
+	return FilesWithOverrides(s, table, children, importPrefix, "")
 }
 
 // FilesWithOverrides is Files plus a template override directory. A file in
 // overrideDir whose base name matches a built-in template replaces it, so a
 // team can pin its own style without editing the generator.
-func FilesWithOverrides(s spec.Spec, table schema.Table, importPrefix, overrideDir string) ([]File, error) {
+func FilesWithOverrides(s spec.Spec, table schema.Table, children map[string]schema.Table, importPrefix, overrideDir string) ([]File, error) {
 	if err := ensureCapabilitiesRendered(s); err != nil {
 		return nil, err
 	}
-	model, err := buildModel(s, table, importPrefix)
+	model, err := buildModel(s, table, children, importPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +89,12 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, importPrefix, overrideD
 	}
 
 	outputs := []outputFile{
-		{path.Join("app/admin/api", model.GoPackage, "v1", model.GoPackage+".go"), "api.go.tmpl", ScaffoldOnce},
-		{path.Join("app/admin/internal/controller/generated", model.GoPackage+".go"), "controller.go.tmpl", ScaffoldOnce},
-		{path.Join("app/admin/internal/service", model.GoPackage, model.GoPackage+".go"), "service.go.tmpl", ScaffoldOnce},
-		{path.Join("app/admin/internal/boot", "generated_"+model.Module+".go"), "seed.go.tmpl", GeneratedOwned},
-		{path.Join("web/src/api/generated", model.GoPackage+".ts"), "client.ts.tmpl", GeneratedOwned},
-		{path.Join("web/src/views/system", model.Kebab, "index.vue"), "view.vue.tmpl", ScaffoldOnce},
+		{path: path.Join("app/admin/api", model.GoPackage, "v1", model.GoPackage+".go"), template: "api.go.tmpl", kind: ScaffoldOnce},
+		{path: path.Join("app/admin/internal/controller/generated", model.GoPackage+".go"), template: "controller.go.tmpl", kind: ScaffoldOnce},
+		{path: path.Join("app/admin/internal/service", model.GoPackage, model.GoPackage+".go"), template: "service.go.tmpl", kind: ScaffoldOnce},
+		{path: path.Join("app/admin/internal/boot", "generated_"+model.Module+".go"), template: "seed.go.tmpl", kind: GeneratedOwned},
+		{path: path.Join("web/src/api/generated", model.GoPackage+".ts"), template: "client.ts.tmpl", kind: GeneratedOwned},
+		{path: path.Join("web/src/views/system", model.Kebab, "index.vue"), template: "view.vue.tmpl", kind: ScaffoldOnce},
 	}
 	if model.DataScope == "dept" {
 		outputs = append(outputs, outputFile{
@@ -93,11 +103,23 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, importPrefix, overrideD
 			kind:     GeneratedOwned,
 		})
 	}
+	for _, detail := range model.Details {
+		outputs = append(outputs, outputFile{
+			path:     path.Join("app/admin/internal/service", model.GoPackage, detail.FileName),
+			template: "detail_service.go.tmpl",
+			kind:     ScaffoldOnce,
+			data:     DetailView{Model: model, Detail: detail},
+		})
+	}
 
 	files := make([]File, 0, len(outputs))
 	for _, output := range outputs {
 		var buffer bytes.Buffer
-		if err = parsed.ExecuteTemplate(&buffer, output.template, model); err != nil {
+		data := output.data
+		if data == nil {
+			data = model
+		}
+		if err = parsed.ExecuteTemplate(&buffer, output.template, data); err != nil {
 			return nil, fmt.Errorf("render %s: %w", output.template, err)
 		}
 		content := buffer.Bytes()
@@ -119,9 +141,6 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, importPrefix, overrideD
 // it. Each ticket removes its own entry.
 func ensureCapabilitiesRendered(s spec.Spec) error {
 	var pending []string
-	if len(s.Details) > 0 {
-		pending = append(pending, "details")
-	}
 	if s.Tree != nil {
 		pending = append(pending, "tree")
 	}
@@ -176,9 +195,12 @@ type Model struct {
 	StatusField   bool
 	NeedsStrings  bool
 	HasMasked     bool
-	HasDict       bool
-	HasBetween    bool
-	HasCreatedBy  bool
+	// MasterHasMasked reports a masked field on the master itself. The master
+	// declares canUnmask only then; otherwise the first masked child does.
+	MasterHasMasked bool
+	HasDict         bool
+	HasBetween      bool
+	HasCreatedBy    bool
 	// ScopeFix renders the v2 data-scope create path: created_by/dept_id are
 	// written explicitly and the department is checked against the actor's
 	// effective scope. v1 specs keep their original output.
@@ -186,6 +208,60 @@ type Model struct {
 	DeptGoName   string
 	DeptJSONName string
 	HasDept      bool
+	// Details renders the aggregate module: one child per declared detail, in
+	// spec order, each with its own service file and view tab.
+	Details    []DetailModel
+	HasDetails bool
+}
+
+// DetailModel is one child table of an aggregate module.
+type DetailModel struct {
+	Table       string
+	GoPackage   string
+	GoName      string
+	TableGoName string
+	ForeignKey  string
+	FKGoName    string
+	// JSONName keys the child array in the API payload.
+	JSONName string
+	// InputType and ViewType name the child's request row and read row.
+	InputType string
+	ViewType  string
+	// ChildFunc assembles the child for aggregate.Save; LoadFunc reads the
+	// rows of one page of masters.
+	ChildFunc string
+	LoadFunc  string
+	// FileName is the child service file inside the master's package.
+	FileName string
+	// Label is the tab title: the child table's comment, or its Go name.
+	Label       string
+	IDNeedsCast bool
+	// FKNeedsCast reports an int foreign key, which the id-keyed loader must
+	// widen to int64.
+	FKNeedsCast bool
+	// Fields are the child's list and form fields; the foreign key is filled
+	// from the master and never declared.
+	Fields    []FieldModel
+	List      []FieldModel
+	Form      []FieldModel
+	HasSort   bool
+	SortField string
+	HasMasked bool
+	HasDict   bool
+	HasStatus bool
+	HasTime   bool
+	// NeedsStrings trims the child's string form fields.
+	NeedsStrings bool
+	// NeedsValidation renders the required/status checks, which need gerror and
+	// the business codes.
+	NeedsValidation bool
+	// DeclaresMaskHelper renders the package's canUnmask helper here because
+	// the master file does not declare one.
+	DeclaresMaskHelper bool
+	// Imports is the ready-to-print import block. Building it here keeps the
+	// conditional blank lines correct, which nested template trimming makes
+	// fragile.
+	Imports string
 }
 
 // SeedAction is one generated permission row's code and display name.
@@ -231,7 +307,7 @@ type FieldModel struct {
 	RequiredString bool
 }
 
-func buildModel(s spec.Spec, table schema.Table, importPrefix string) (Model, error) {
+func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Table, importPrefix string) (Model, error) {
 	model := Model{
 		ImportPrefix: importPrefix,
 		Version:      s.Version,
@@ -299,6 +375,7 @@ func buildModel(s spec.Spec, table schema.Table, importPrefix string) (Model, er
 		}
 		if item.IsMasked {
 			model.HasMasked = true
+			model.MasterHasMasked = true
 		}
 		if item.IsDept && item.Form {
 			model.HasDept = true
@@ -314,7 +391,155 @@ func buildModel(s spec.Spec, table schema.Table, importPrefix string) (Model, er
 			model.ItemFields = append(model.ItemFields, item)
 		}
 	}
+	for _, detail := range s.Details {
+		child, ok := children[detail.Table]
+		if !ok {
+			return Model{}, fmt.Errorf("子表 %s 未加载", detail.Table)
+		}
+		item, err := buildDetail(detail, child)
+		if err != nil {
+			return Model{}, err
+		}
+		model.Details = append(model.Details, item)
+	}
+	model.HasDetails = len(model.Details) > 0
+	declareMask := !model.MasterHasMasked
+	for i := range model.Details {
+		if model.Details[i].HasDict {
+			model.HasDict = true
+		}
+		if !model.Details[i].HasMasked {
+			continue
+		}
+		model.HasMasked = true
+		if declareMask {
+			model.Details[i].DeclaresMaskHelper = true
+			declareMask = false
+		}
+	}
+	for i := range model.Details {
+		model.Details[i].Imports = detailImports(importPrefix, model.Details[i])
+	}
 	return model, nil
+}
+
+// buildDetail joins a child table with its spec fields. The foreign key is
+// deliberately not a field: the master fills it on every write.
+func buildDetail(detail spec.Detail, table schema.Table) (DetailModel, error) {
+	primary, ok := table.PrimaryKey()
+	if !ok {
+		return DetailModel{}, fmt.Errorf("子表 %s 没有主键", table.Name)
+	}
+	module := spec.ModuleFromTable(detail.Table)
+	item := DetailModel{
+		Table:       detail.Table,
+		GoPackage:   spec.GoPackage(module),
+		GoName:      spec.GoName(module),
+		TableGoName: spec.GoName(table.Name),
+		ForeignKey:  detail.ForeignKey,
+		FKGoName:    spec.GoName(detail.ForeignKey),
+		JSONName:    spec.JSONName(module),
+		InputType:   spec.GoName(module) + "Input",
+		ViewType:    spec.GoName(module) + "View",
+		ChildFunc:   "child" + spec.GoName(module),
+		LoadFunc:    "load" + spec.GoName(module),
+		FileName:    spec.Kebab(module) + ".go",
+		Label:       sanitizeLabel(table.Comment),
+		IDNeedsCast: schema.KindOf(primary.DBType) == schema.KindInt,
+	}
+	if item.Label == "" {
+		item.Label = item.GoName
+	}
+	if fk, ok := table.Column(detail.ForeignKey); ok {
+		item.FKNeedsCast = schema.KindOf(fk.DBType) == schema.KindInt
+	}
+	for _, field := range detail.Fields {
+		column, exists := table.Column(field.Column)
+		if !exists {
+			return DetailModel{}, fmt.Errorf("子表 %s 的字段 %s 不在表中", detail.Table, field.Column)
+		}
+		kind := schema.KindOf(column.DBType)
+		built, err := buildField(field, column, kind)
+		if err != nil {
+			return DetailModel{}, err
+		}
+		if built.IsDept {
+			return DetailModel{}, fmt.Errorf("子表 %s 的字段 %s 使用了暂不支持的 dept 控件", detail.Table, field.Column)
+		}
+		item.Fields = append(item.Fields, built)
+		if built.List {
+			item.List = append(item.List, built)
+		}
+		if built.Form {
+			item.Form = append(item.Form, built)
+			if built.IsString {
+				item.NeedsStrings = true
+			}
+			if built.RequiredString || built.IsStatus {
+				item.NeedsValidation = true
+			}
+		}
+		if built.IsMasked {
+			item.HasMasked = true
+		}
+		if built.IsDict {
+			item.HasDict = true
+		}
+		if built.IsStatus {
+			item.HasStatus = true
+		}
+		if built.IsTime {
+			item.HasTime = true
+		}
+		if field.Column == "sort" {
+			item.HasSort = true
+			item.SortField = built.GoName
+		}
+	}
+	return item, nil
+}
+
+// detailImports renders the child service's import block in three groups so
+// the output already follows gofmt's grouping regardless of which optional
+// imports are active.
+func detailImports(prefix string, item DetailModel) string {
+	external := []string{"context"}
+	if item.NeedsStrings {
+		external = append(external, "strings")
+	}
+	if item.NeedsValidation {
+		external = append(external, "github.com/gogf/gf/v2/errors/gerror")
+	}
+	local := make([]string, 0, 9)
+	if item.NeedsValidation {
+		local = append(local, prefix+"/app/admin/internal/consts")
+	}
+	local = append(local,
+		prefix+"/app/admin/internal/dao",
+		prefix+"/app/admin/internal/model/do",
+		prefix+"/app/admin/internal/model/entity",
+	)
+	if item.DeclaresMaskHelper {
+		local = append(local, prefix+"/app/admin/internal/service/authz")
+	}
+	if item.HasMasked {
+		local = append(local, prefix+"/app/admin/internal/service/mask")
+	}
+	local = append(local, prefix+"/app/admin/internal/service/aggregate")
+	if item.HasTime {
+		local = append(local, prefix+"/app/admin/internal/service/refdata")
+	}
+	var b strings.Builder
+	b.WriteString("import (\n")
+	for _, path := range external {
+		fmt.Fprintf(&b, "\t%q\n", path)
+	}
+	b.WriteString("\n")
+	for _, path := range local {
+		fmt.Fprintf(&b, "\t%q\n", path)
+	}
+	b.WriteString(")")
+	return b.String()
 }
 
 func seedActions(s spec.Spec) []SeedAction {

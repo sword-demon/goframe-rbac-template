@@ -362,6 +362,11 @@ func (f *findings) details(s Spec, children map[string]schema.Table, others []Sp
 		if len(detail.Fields) == 0 {
 			f.add(where, "子表至少需要一个字段")
 		} else {
+			for _, field := range detail.Fields {
+				if field.Column != "" && field.Column == detail.ForeignKey {
+					f.add(where+"."+field.Column, "外键列由主表自动填充，不能出现在子表字段中")
+				}
+			}
 			autoCovered := map[string]struct{}{}
 			if detail.ForeignKey != "" {
 				autoCovered[detail.ForeignKey] = struct{}{}

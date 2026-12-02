@@ -7,10 +7,32 @@ type Item struct {
 {{- range .ItemFields}}
 	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
 {{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.GoName}}Item `json:"{{.JSONName}}"`
+{{- end}}
 {{- if .HasCreatedAt}}
 	CreatedAt string `json:"createdAt"`
 {{- end}}
 }
+
+{{range .Details}}
+// {{.GoName}}Item is one {{.GoName}} row read back with its master.
+type {{.GoName}}Item struct {
+	Id int64 `json:"id"`
+{{- range .Fields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
+{{- end}}
+}
+
+// {{.GoName}}Req is one {{.GoName}} row of a create or update request. The foreign
+// key is filled from the master and not accepted from the caller.
+type {{.GoName}}Req struct {
+	Id int64 `json:"id"`
+{{- range .Fields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
+{{- end}}
+}
+{{end}}
 
 type ListReq struct {
 	g.Meta `path:"{{.Route}}" method:"get" tags:"{{.GoName}}" summary:"{{.MenuName}}列表"`
@@ -36,6 +58,9 @@ type CreateReq struct {
 {{- range .FormFields}}
 	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
 {{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.GoName}}Req `json:"{{.JSONName}}"`
+{{- end}}
 }
 
 type CreateRes struct {
@@ -47,6 +72,9 @@ type UpdateReq struct {
 	Id     int64 `json:"id"`
 {{- range .FormFields}}
 	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.GoName}}Req `json:"{{.JSONName}}"`
 {{- end}}
 }
 

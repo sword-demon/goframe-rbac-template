@@ -259,7 +259,12 @@ func runGenerate(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	runner := generate.ExecRunner{Stdout: stdout, Stderr: stderr}
-	if err = generate.EnsureDAO(ctx, runner, root, loaded.Table, dsn); err != nil {
+	tables := make([]string, 0, 1+len(loaded.Details))
+	tables = append(tables, loaded.Table)
+	for _, detail := range loaded.Details {
+		tables = append(tables, detail.Table)
+	}
+	if err = generate.EnsureDAO(ctx, runner, root, dsn, tables...); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

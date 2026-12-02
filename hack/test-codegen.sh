@@ -4,8 +4,8 @@
 #   bash hack/test-codegen.sh [mysql|postgres] [--verify]
 #
 # Without --verify it runs the introspection + golden suites: the generator
-# reads a live sys_demo / sys_notice_type, derives the committed specs and
-# compares every rendered artifact byte for byte with testdata/golden.
+# reads a live sys_demo / sys_notice_type / sys_contract, derives the committed
+# specs and compares every rendered artifact byte for byte with testdata/golden.
 #
 # With --verify it then drives the real CLI in this checkout (init -> generate),
 # compiles the generated Go with `go build ./...`, and typechecks the generated
@@ -56,27 +56,46 @@ with_database() {
 generated=(
   app/admin/manifest/codegen/demo.yaml
   app/admin/manifest/codegen/notice_type.yaml
+  app/admin/manifest/codegen/contract.yaml
   app/admin/api/demo
   app/admin/api/noticetype
+  app/admin/api/contract
   app/admin/internal/controller/generated/demo.go
   app/admin/internal/controller/generated/noticetype.go
+  app/admin/internal/controller/generated/contract.go
   app/admin/internal/service/demo
   app/admin/internal/service/noticetype
+  app/admin/internal/service/contract
   app/admin/internal/service/scope/generated_notice_type.go
   app/admin/internal/boot/generated_demo.go
   app/admin/internal/boot/generated_notice_type.go
+  app/admin/internal/boot/generated_contract.go
   app/admin/internal/dao/sys_demo.go
   app/admin/internal/dao/sys_notice_type.go
+  app/admin/internal/dao/sys_contract.go
+  app/admin/internal/dao/sys_contract_item.go
+  app/admin/internal/dao/sys_contract_attachment.go
   app/admin/internal/dao/internal/sys_demo.go
   app/admin/internal/dao/internal/sys_notice_type.go
+  app/admin/internal/dao/internal/sys_contract.go
+  app/admin/internal/dao/internal/sys_contract_item.go
+  app/admin/internal/dao/internal/sys_contract_attachment.go
   app/admin/internal/model/do/sys_demo.go
   app/admin/internal/model/do/sys_notice_type.go
+  app/admin/internal/model/do/sys_contract.go
+  app/admin/internal/model/do/sys_contract_item.go
+  app/admin/internal/model/do/sys_contract_attachment.go
   app/admin/internal/model/entity/sys_demo.go
   app/admin/internal/model/entity/sys_notice_type.go
+  app/admin/internal/model/entity/sys_contract.go
+  app/admin/internal/model/entity/sys_contract_item.go
+  app/admin/internal/model/entity/sys_contract_attachment.go
   web/src/api/generated/demo.ts
   web/src/api/generated/noticetype.ts
+  web/src/api/generated/contract.ts
   web/src/views/system/demo
   web/src/views/system/notice-type
+  web/src/views/system/contract
 )
 
 container=""
@@ -189,6 +208,11 @@ go run ./app/codegen generate --module demo --root "$repo_root" --dsn "$TEST_DAT
 mkdir -p app/admin/manifest/codegen
 cp app/codegen/internal/render/testdata/specs/rich.yaml app/admin/manifest/codegen/notice_type.yaml
 go run ./app/codegen generate --module notice_type --root "$repo_root" --dsn "$TEST_DATABASE_DSN"
+
+# The aggregate fixture (master + two children) is likewise hand-shaped; its
+# tables are the ones the pipeline suite created in codegen_it.
+cp app/codegen/internal/render/testdata/specs/aggregate.yaml app/admin/manifest/codegen/contract.yaml
+go run ./app/codegen generate --module contract --root "$repo_root" --dsn "$TEST_DATABASE_DSN"
 
 go build ./...
 

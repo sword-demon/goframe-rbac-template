@@ -1,0 +1,85 @@
+version: 2
+module: contract
+table: sys_contract
+route: /contracts
+menu:
+    name: 合同
+    parent: menu:system
+    icon: Grid
+permissions:
+    - contract:list
+    - contract:create
+    - contract:update
+    - contract:delete
+audit: true
+fields:
+    - column: name
+      label: 合同名称
+      control: input
+      required: true
+      maxLength: 64
+      list: true
+      form: true
+      query: like
+    - column: counterparty
+      label: 对方单位
+      control: input
+      maxLength: 64
+      list: true
+      form: true
+    - column: amount
+      label: 金额
+      control: number
+      list: true
+      form: true
+    - column: status
+      label: 状态
+      control: switch
+      list: true
+      form: true
+      query: eq
+details:
+    - table: sys_contract_item
+      foreignKey: contract_id
+      fields:
+        - column: name
+          label: 名称
+          control: input
+          required: true
+          maxLength: 64
+          list: true
+          form: true
+          query: like
+        - column: qty
+          label: 数量
+          control: number
+          list: true
+          form: true
+        - column: price
+          label: 单价
+          control: number
+          list: true
+          form: true
+        - column: sort
+          label: 排序
+          control: number
+          list: true
+          form: true
+    - table: sys_contract_attachment
+      foreignKey: contract_id
+      fields:
+        - column: file_name
+          label: 文件名
+          control: input
+          required: true
+          maxLength: 128
+          list: true
+          form: true
+          query: like
+        - column: phone
+          label: 联系电话
+          control: input
+          maxLength: 32
+          list: true
+          form: true
+          mask: phone

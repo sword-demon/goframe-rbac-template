@@ -79,7 +79,7 @@
       />
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="editingId ? `编辑{{.MenuName}}` : `新增{{.MenuName}}`" width="520px">
+    <el-dialog v-model="dialogVisible" :title="editingId ? `编辑{{.MenuName}}` : `新增{{.MenuName}}`" width="{{if .HasDetails}}900px{{else}}520px{{end}}">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
 {{- range .FormFields}}
         <el-form-item label="{{.Label}}" prop="{{.JSONName}}">
@@ -104,6 +104,57 @@
 {{- end}}
         </el-form-item>
 {{- end}}
+{{- if .HasDetails}}
+        <el-tabs class="details">
+{{- range .Details}}
+          <el-tab-pane label="{{.Label}}">
+            <el-button size="small" @click="add{{.GoName}}">添加{{.Label}}</el-button>
+            <el-table :data="form.{{.JSONName}}" size="small" class="detail-table">
+{{- range .Form}}
+{{- if eq .Control "switch"}}
+              <el-table-column label="{{.Label}}" width="100">
+                <template #default="{ row }">
+                  <el-switch v-model="row.{{.JSONName}}" :active-value="1" :inactive-value="0" />
+                </template>
+              </el-table-column>
+{{- else if .IsDict}}
+              <el-table-column label="{{.Label}}" min-width="150">
+                <template #default="{ row }">
+                  <el-select v-model="row.{{.JSONName}}" placeholder="{{.Label}}" clearable>
+                    <el-option v-for="option in dictOptions['{{.JSONName}}']" :key="option.value" :label="option.label" :value="option.value" />
+                  </el-select>
+                </template>
+              </el-table-column>
+{{- else if eq .Control "number"}}
+              <el-table-column label="{{.Label}}" min-width="120">
+                <template #default="{ row }">
+                  <el-input-number v-model="row.{{.JSONName}}" :min="0" />
+                </template>
+              </el-table-column>
+{{- else if .IsMasked}}
+              <el-table-column label="{{.Label}}" min-width="150">
+                <template #default="{ row }">
+                  <el-input v-model="row.{{.JSONName}}" placeholder="留空保持不变" />
+                </template>
+              </el-table-column>
+{{- else}}
+              <el-table-column label="{{.Label}}" min-width="150">
+                <template #default="{ row }">
+                  <el-input v-model="row.{{.JSONName}}" />
+                </template>
+              </el-table-column>
+{{- end}}
+{{- end}}
+              <el-table-column label="操作" width="80" fixed="right">
+                <template #default="{ $index }">
+                  <el-button link type="danger" @click="remove{{.GoName}}($index)">移除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+{{- end}}
+        </el-tabs>
+{{- end}}
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -125,11 +176,14 @@ import { deptApi } from '../../../api/rbac'
 import type { DeptNode } from '../../../api/types'
 import { flattenDepts } from '../../../utils/tree'
 {{- end}}
-import { {{.ClientName}}, type {{.GoName}}Item } from '../../../api/generated/{{.GoPackage}}'
+import { {{.ClientName}}, type {{.GoName}}Item{{range .Details}}, type {{.GoName}}Item{{end}} } from '../../../api/generated/{{.GoPackage}}'
 
 interface FormModel {
 {{- range .FormFields}}
   {{.JSONName}}: {{.TSType}}
+{{- end}}
+{{- range .Details}}
+  {{.JSONName}}: {{.GoName}}Item[]
 {{- end}}
 }
 
@@ -194,10 +248,24 @@ const dictFields: Record<string, string> = {
 {{- range .DictFields}}
   {{.JSONName}}: '{{.Dict}}',
 {{- end}}
+{{- range .Details}}
+{{- range .Fields}}
+{{- if .IsDict}}
+  {{.JSONName}}: '{{.Dict}}',
+{{- end}}
+{{- end}}
+{{- end}}
 }
 const dictNumeric: Record<string, boolean> = {
 {{- range .DictFields}}
   {{.JSONName}}: {{if .DictNumeric}}true{{else}}false{{end}},
+{{- end}}
+{{- range .Details}}
+{{- range .Fields}}
+{{- if .IsDict}}
+  {{.JSONName}}: {{if .DictNumeric}}true{{else}}false{{end}},
+{{- end}}
+{{- end}}
 {{- end}}
 }
 const dictOptions = reactive<Record<string, DictOption[]>>({})
@@ -227,6 +295,9 @@ function defaultForm(): FormModel {
   return {
 {{- range .FormFields}}
     {{.JSONName}}: {{.ZeroValue}},
+{{- end}}
+{{- range .Details}}
+    {{.JSONName}}: [],
 {{- end}}
   }
 }
@@ -291,8 +362,26 @@ function openEdit(row: {{.GoName}}Item) {
   form.{{.JSONName}} = row.{{.JSONName}}
 {{- end}}
 {{- end}}
+{{- range .Details}}
+  form.{{.JSONName}} = (row.{{.JSONName}} ?? []).map((item) => ({ ...item }))
+{{- end}}
   dialogVisible.value = true
 }
+
+{{- range .Details}}
+function add{{.GoName}}() {
+  form.{{.JSONName}}.push({
+    id: 0,
+{{- range .Fields}}
+    {{.JSONName}}: {{.ZeroValue}},
+{{- end}}
+  })
+}
+
+function remove{{.GoName}}(index: number) {
+  form.{{.JSONName}}.splice(index, 1)
+}
+{{- end}}
 
 async function save() {
   const valid = await formRef.value?.validate().catch(() => false)
@@ -346,4 +435,12 @@ async function remove(row: {{.GoName}}Item) {
   margin-top: 16px;
   justify-content: flex-end;
 }
+{{- if .HasDetails}}
+.details {
+  margin-top: 16px;
+}
+.detail-table {
+  margin-top: 8px;
+}
+{{- end}}
 </style>

@@ -27,17 +27,22 @@ var importPrefix = "github.com/sword-demon/goframe-rbac-template"
 
 func TestFilesForDemoGolden(t *testing.T) {
 	s, table := demoSpec(t)
-	checkGolden(t, "demo", s, table)
+	checkGolden(t, "demo", s, table, nil)
 }
 
 func TestFilesForRichSpecGolden(t *testing.T) {
 	s, table := richSpec(t)
-	checkGolden(t, "rich", s, table)
+	checkGolden(t, "rich", s, table, nil)
 }
 
-func checkGolden(t *testing.T, fixture string, s spec.Spec, table schema.Table) {
+func TestFilesForAggregateGolden(t *testing.T) {
+	s, table, children := aggregateSpec(t)
+	checkGolden(t, "aggregate", s, table, children)
+}
+
+func checkGolden(t *testing.T, fixture string, s spec.Spec, table schema.Table, children map[string]schema.Table) {
 	t.Helper()
-	files, err := Files(s, table, importPrefix)
+	files, err := Files(s, table, children, importPrefix)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}

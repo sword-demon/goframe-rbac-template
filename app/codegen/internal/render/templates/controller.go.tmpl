@@ -68,6 +68,9 @@ func (c *{{.GoName}}Controller) Create(ctx context.Context, req *v1.CreateReq) (
 {{- range .FormFields}}
 		{{.GoName}}: req.{{.GoName}},
 {{- end}}
+{{- range .Details}}
+		{{.GoName}}: {{$.GoName}}To{{.GoName}}Inputs(req.{{.GoName}}),
+{{- end}}
 	})
 	if err != nil {
 		return nil, err
@@ -83,6 +86,9 @@ func (c *{{.GoName}}Controller) Update(ctx context.Context, req *v1.UpdateReq) (
 	if err := c.service.Update(ctx, req.Id, svc.UpdateInput{
 {{- range .FormFields}}
 		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+{{- range .Details}}
+		{{.GoName}}: {{$.GoName}}To{{.GoName}}Inputs(req.{{.GoName}}),
 {{- end}}
 	}); err != nil {
 		return nil, err
@@ -106,8 +112,39 @@ func to{{.GoName}}Item(item svc.View) v1.Item {
 {{- range .ItemFields}}
 		{{.GoName}}: item.{{.GoName}},
 {{- end}}
+{{- range .Details}}
+		{{.GoName}}: to{{.GoName}}Items(item.{{.GoName}}),
+{{- end}}
 {{- if .HasCreatedAt}}
 		CreatedAt: item.CreatedAt,
 {{- end}}
 	}
 }
+{{- range .Details}}
+
+func {{$.GoName}}To{{.GoName}}Inputs(rows []v1.{{.GoName}}Req) []svc.{{.GoName}}Input {
+	inputs := make([]svc.{{.GoName}}Input, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, svc.{{.GoName}}Input{
+			Id: row.Id,
+{{- range .Fields}}
+			{{.GoName}}: row.{{.GoName}},
+{{- end}}
+		})
+	}
+	return inputs
+}
+
+func to{{.GoName}}Items(rows []svc.{{.GoName}}View) []v1.{{.GoName}}Item {
+	items := make([]v1.{{.GoName}}Item, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, v1.{{.GoName}}Item{
+			Id: row.Id,
+{{- range .Fields}}
+			{{.GoName}}: row.{{.GoName}},
+{{- end}}
+		})
+	}
+	return items
+}
+{{- end}}

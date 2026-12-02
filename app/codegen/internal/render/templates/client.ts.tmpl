@@ -6,11 +6,22 @@ export interface {{.GoName}}Item {
 {{- range .ItemFields}}
   {{.JSONName}}: {{.TSType}}
 {{- end}}
+{{- range .Details}}
+  {{.JSONName}}: {{.GoName}}Item[]
+{{- end}}
 {{- if .HasCreatedAt}}
   createdAt?: string
 {{- end}}
 }
-
+{{range .Details}}
+// {{.GoName}}Item is one {{.GoName}} row of its master.
+export interface {{.GoName}}Item {
+  id: number
+{{- range .Fields}}
+  {{.JSONName}}: {{.TSType}}
+{{- end}}
+}
+{{end}}
 export const {{.ClientName}} = {
   list(params: Record<string, unknown>) {
     return http.get<never, PageResult<{{.GoName}}Item>>('{{.Route}}', { params })
