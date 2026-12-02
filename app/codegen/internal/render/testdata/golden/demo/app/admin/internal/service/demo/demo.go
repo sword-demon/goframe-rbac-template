@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/consts"
@@ -54,12 +55,9 @@ func New() *Service {
 
 func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error) {
 	query.Page, query.PageSize = refdata.NormalizePage(query.Page, query.PageSize)
-	model := dao.SysDemo.Ctx(ctx)
-	if keyword := strings.TrimSpace(query.Name); keyword != "" {
-		model = model.Where("name LIKE ?", "%"+keyword+"%")
-	}
-	if query.Status != nil {
-		model = model.Where(dao.SysDemo.Columns().Status, *query.Status)
+	model, err := s.scopedModel(ctx, query)
+	if err != nil {
+		return 0, nil, err
 	}
 	total, err := model.Count()
 	if err != nil {
@@ -77,6 +75,20 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 		views = append(views, toView(row))
 	}
 	return total, views, nil
+}
+
+// scopedModel builds the query of the module: the caller's filters plus the
+// actor's data scope. The list and the export share it, so an export sees
+// exactly the rows the list would show.
+func (s *Service) scopedModel(ctx context.Context, query ListQuery) (*gdb.Model, error) {
+	model := dao.SysDemo.Ctx(ctx)
+	if keyword := strings.TrimSpace(query.Name); keyword != "" {
+		model = model.Where("name LIKE ?", "%"+keyword+"%")
+	}
+	if query.Status != nil {
+		model = model.Where(dao.SysDemo.Columns().Status, *query.Status)
+	}
+	return model, nil
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) {

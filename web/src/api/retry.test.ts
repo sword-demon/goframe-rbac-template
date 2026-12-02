@@ -102,6 +102,24 @@ describe('unauthorized retry handler', () => {
     expect(options.refresh).toHaveBeenCalledTimes(1)
   })
 
+  it('reads the error body of a file download as text', async () => {
+    const options = handlerOptions()
+    const handler = createUnauthorizedRetryHandler(options)
+    const body = JSON.stringify({
+      code: 'VALIDATION_EXPORT_ROWS',
+      message: '导出数据超出限制',
+      data: null,
+    })
+    const error = {
+      config: { url: '/contacts/export', headers: {} },
+      response: { status: 422, data: new Blob([body]) },
+    } as unknown as AxiosError<ApiResponse<unknown>>
+
+    await expect(handler(error)).rejects.toMatchObject({
+      code: 'VALIDATION_EXPORT_ROWS',
+    })
+  })
+
   it('keeps the session when the retried request fails for a non-auth reason', async () => {
     const options = handlerOptions({
       retry: vi.fn().mockRejectedValue(new Error('server error')),

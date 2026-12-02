@@ -293,6 +293,25 @@ func TestFilesForTree(t *testing.T) {
 	assertContains(t, client, `'/categorys/tree'`)
 }
 
+func TestTreeExportCarriesTheParentId(t *testing.T) {
+	s, table := treeSpec(t)
+	s.Export = true
+	files, err := Files(s, table, nil, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+
+	sheetFile := byPath["app/admin/internal/service/category/sheet.go"].Content
+	// The parent is hidden from the list, but an export still writes the raw
+	// parent id, so the hierarchy can be rebuilt from the file.
+	assertContains(t, sheetFile, `{Field: "parent_id", Label: "上级", Kind: sheet.KindInt64}`)
+	assertContains(t, sheetFile, `"parent_id": view.ParentId,`)
+}
+
 func TestFilesForNullableTreeParent(t *testing.T) {
 	s, table := treeSpec(t)
 	for i := range table.Columns {
@@ -348,8 +367,10 @@ func TestFilesForDataScopedTree(t *testing.T) {
 	}
 	service := string(byPath["app/admin/internal/service/category/category.go"].Content)
 	treeMethod := service[strings.Index(service, "func (s *Service) Tree"):strings.Index(service, "func (s *Service) Create")]
-	assertContains(t, []byte(treeMethod), `container.Scope.Apply(ctx, model, scope.Resource("category"))`)
+	assertContains(t, []byte(treeMethod), "s.scopedModel(ctx, ListQuery{})")
 	assertContains(t, []byte(treeMethod), "return tree.Build(views,")
+	scopedMethod := service[strings.Index(service, "func (s *Service) scopedModel"):strings.Index(service, "func (s *Service) Tree")]
+	assertContains(t, []byte(scopedMethod), `container.Scope.Apply(ctx, model, scope.Resource("category"))`)
 }
 
 func TestFilesForAggregate(t *testing.T) {
@@ -467,6 +488,132 @@ func TestFilesForRichSpec(t *testing.T) {
 	assertContains(t, view, `filters.publishedAtStart`)
 	assertContains(t, view, `留空保持不变`)
 	assertAbsent(t, view, `form.phone = row.phone`)
+}
+
+// sheetSpec builds a version-2 module with import and export: a contact list
+// with a dictionary column, a masked phone, a department column and a
+// timestamp.
+func sheetSpec(t *testing.T) (spec.Spec, schema.Table) {
+	t.Helper()
+	table := schema.Table{
+		Name:    "sys_contact",
+		Comment: "联系人",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "name", DBType: "varchar", Length: 64, Comment: "名称"},
+			{Name: "code", DBType: "varchar", Length: 32, Comment: "编码"},
+			{Name: "phone", DBType: "varchar", Length: 32, Comment: "联系电话", HasDefault: true},
+			{Name: "level", DBType: "varchar", Length: 16, Comment: "级别", HasDefault: true},
+			{Name: "status", DBType: "tinyint", Comment: "状态", HasDefault: true, Default: "1"},
+			{Name: "sort", DBType: "int", Comment: "排序", HasDefault: true, Default: "0"},
+			{Name: "dept_id", DBType: "bigint", Comment: "部门", HasDefault: true, Default: "0"},
+			{Name: "created_by", DBType: "bigint", Comment: "创建人", HasDefault: true, Default: "0"},
+			{Name: "published_at", DBType: "datetime", Nullable: true},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+	derived, problems := spec.Derive(table, "contact")
+	if spec.HasErrors(problems) {
+		t.Fatalf("derive: %+v", problems)
+	}
+	derived.Version = 2
+	derived.Route = "/contacts"
+	derived.Menu.Name = "联系人"
+	derived.Audit = true
+	derived.DataScope = "dept"
+	derived.Import = true
+	derived.Export = true
+	fields := make([]spec.Field, 0, len(derived.Fields)+1)
+	for _, field := range derived.Fields {
+		switch field.Column {
+		case "level":
+			field.Control = "select"
+			field.Dict = "contact_level"
+			field.Query = "eq"
+		case "phone":
+			field.Mask = "phone"
+		case "published_at":
+			field.Form = true
+			field.Query = "between"
+		}
+		fields = append(fields, field)
+		if field.Column == "sort" {
+			// The department column is a form field of a department-scoped
+			// module, so an import has to resolve it.
+			fields = append(fields, spec.Field{
+				Column: "dept_id", Label: "部门", Control: "dept", List: true, Form: true,
+			})
+		}
+	}
+	derived.Fields = fields
+	return derived, table
+}
+
+func TestFilesForSheet(t *testing.T) {
+	s, table := sheetSpec(t)
+	files, err := Files(s, table, nil, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+	sheetFile, ok := byPath["app/admin/internal/service/contact/sheet.go"]
+	if !ok {
+		t.Fatalf("missing sheet service in %v", byPath)
+	}
+	if sheetFile.Kind != ScaffoldOnce {
+		t.Fatalf("sheet kind = %v, want ScaffoldOnce", sheetFile.Kind)
+	}
+	assertContains(t, sheetFile.Content, `Kind: sheet.KindText`)
+	assertContains(t, sheetFile.Content, `Kind: sheet.KindDict`)
+	assertContains(t, sheetFile.Content, `Kind: sheet.KindSwitch`)
+	assertContains(t, sheetFile.Content, `Kind: sheet.KindDate`)
+	assertContains(t, sheetFile.Content, `Kind: sheet.KindDept`)
+	assertContains(t, sheetFile.Content, `Resolve: resolveDept`)
+	assertContains(t, sheetFile.Content, `sheet.Parse(ctx, content, columns)`)
+	assertContains(t, sheetFile.Content, `dao.SysContact.Transaction(ctx`)
+	assertContains(t, sheetFile.Content, `sheet.Failed(row.Number, "", "唯一键冲突：记录已存在")`)
+	assertContains(t, sheetFile.Content, `s.scopedModel(ctx, query)`)
+	assertContains(t, sheetFile.Content, `sheet.MaxExportRows`)
+	assertContains(t, sheetFile.Content, `container.Audit.RecordFor(ctx, "contact", "contact.import", 0, map[string]any{"count": imported})`)
+	assertContains(t, sheetFile.Content, `container.Audit.RecordFor(ctx, "contact", "contact.export", 0, map[string]any{"count": len(sheetRows)})`)
+	assertContains(t, sheetFile.Content, `s.recordSensitiveView(ctx, "export", len(sheetRows))`)
+	assertContains(t, sheetFile.Content, `dept.ResolveByNameOrID(ctx, raw)`)
+	assertContains(t, sheetFile.Content, `container.Scope.AllowsDept(ctx, deptID)`)
+
+	service := byPath["app/admin/internal/service/contact/contact.go"].Content
+	assertContains(t, service, `func (s *Service) scopedModel(ctx context.Context, query ListQuery) (*gdb.Model, error)`)
+	assertContains(t, service, `PublishedAtValue *gtime.Time`)
+
+	api := byPath["app/admin/api/contact/v1/contact.go"].Content
+	assertContains(t, api, `path:"/contacts/import" method:"post"`)
+	assertContains(t, api, `path:"/contacts/import-template" method:"get"`)
+	assertContains(t, api, `path:"/contacts/export" method:"get"`)
+	assertContains(t, api, `File   *ghttp.UploadFile`)
+
+	controller := byPath["app/admin/internal/controller/generated/contact.go"].Content
+	assertContains(t, controller, `authz.Require(ctx, "contact:import")`)
+	assertContains(t, controller, `authz.Require(ctx, "contact:export")`)
+	assertContains(t, controller, `response.WriteFile(ctx, "contact_"+gtime.Now().Format("20060102150405")+".xlsx", content)`)
+
+	seed := byPath["app/admin/internal/boot/generated_contact.go"].Content
+	assertContains(t, seed, `{code: "contact:import", name: "导入联系人"}`)
+	assertContains(t, seed, `{code: "contact:export", name: "导出联系人"}`)
+
+	client := byPath["web/src/api/generated/contact.ts"].Content
+	assertContains(t, client, `importTemplate() {`)
+	assertContains(t, client, `exportData(params: Record<string, unknown>) {`)
+	assertContains(t, client, `data.append('file', file)`)
+
+	view := byPath["web/src/views/system/contact/index.vue"].Content
+	assertContains(t, view, `v-permission="'contact:import'"`)
+	assertContains(t, view, `v-permission="'contact:export'"`)
+	assertContains(t, view, `downloadTemplate`)
+	assertContains(t, view, `importErrors`)
 }
 
 func assertContains(t *testing.T, content []byte, want string) {

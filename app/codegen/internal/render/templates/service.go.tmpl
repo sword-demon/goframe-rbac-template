@@ -11,10 +11,11 @@ import (
 	"strings"
 {{- end}}
 
-{{if or .HasDetails (and .Tree .Tree.ParentNullable)}}
 	"github.com/gogf/gf/v2/database/gdb"
-{{- end}}
 	"github.com/gogf/gf/v2/errors/gerror"
+{{- if .HasTimeField}}
+	"github.com/gogf/gf/v2/os/gtime"
+{{- end}}
 
 	"{{.ImportPrefix}}/app/admin/internal/consts"
 	"{{.ImportPrefix}}/app/admin/internal/dao"
@@ -98,34 +99,10 @@ func New() *Service {
 
 func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error) {
 	query.Page, query.PageSize = refdata.NormalizePage(query.Page, query.PageSize)
-	model := dao.{{.TableGoName}}.Ctx(ctx)
-{{- range .QueryFields}}
-{{- if eq .Query "like"}}
-	if keyword := strings.TrimSpace(query.{{.GoName}}); keyword != "" {
-		model = model.Where("{{.Column}} LIKE ?", "%"+keyword+"%")
+	model, err := s.scopedModel(ctx, query)
+	if err != nil {
+		return 0, nil, err
 	}
-{{- else if eq .Query "eq"}}
-	if query.{{.GoName}} != nil {
-		model = model.Where(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.GoName}})
-	}
-{{- else if eq .Query "between"}}
-	if query.{{.StartName}} != nil {
-		model = model.WhereGTE(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.StartName}})
-	}
-	if query.{{.EndName}} != nil {
-		model = model.WhereLTE(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.EndName}})
-	}
-{{- end}}
-{{- end}}
-{{- if .DataScope}}
-	if container.Scope != nil {
-		scoped, err := container.Scope.Apply(ctx, model, scope.Resource("{{.Module}}"))
-		if err != nil {
-			return 0, nil, err
-		}
-		model = scoped
-	}
-{{- end}}
 	total, err := model.Count()
 	if err != nil {
 		return 0, nil, err
@@ -172,13 +149,30 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 {{- end}}
 	return total, views, nil
 }
-{{- if .Tree}}
 
-// Tree reads every row the actor may see, filters it by data scope, then
-// assembles the nested result. A node whose parent was filtered out becomes a
-// root instead of disappearing.
-func (s *Service) Tree(ctx context.Context) ([]View, error) {
+// scopedModel builds the query of the module: the caller's filters plus the
+// actor's data scope. The list and the export share it, so an export sees
+// exactly the rows the list would show.
+func (s *Service) scopedModel(ctx context.Context, query ListQuery) (*gdb.Model, error) {
 	model := dao.{{.TableGoName}}.Ctx(ctx)
+{{- range .QueryFields}}
+{{- if eq .Query "like"}}
+	if keyword := strings.TrimSpace(query.{{.GoName}}); keyword != "" {
+		model = model.Where("{{.Column}} LIKE ?", "%"+keyword+"%")
+	}
+{{- else if eq .Query "eq"}}
+	if query.{{.GoName}} != nil {
+		model = model.Where(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.GoName}})
+	}
+{{- else if eq .Query "between"}}
+	if query.{{.StartName}} != nil {
+		model = model.WhereGTE(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.StartName}})
+	}
+	if query.{{.EndName}} != nil {
+		model = model.WhereLTE(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.EndName}})
+	}
+{{- end}}
+{{- end}}
 {{- if .DataScope}}
 	if container.Scope != nil {
 		scoped, err := container.Scope.Apply(ctx, model, scope.Resource("{{.Module}}"))
@@ -188,6 +182,18 @@ func (s *Service) Tree(ctx context.Context) ([]View, error) {
 		model = scoped
 	}
 {{- end}}
+	return model, nil
+}
+{{- if .Tree}}
+
+// Tree reads every row the actor may see, filters it by data scope, then
+// assembles the nested result. A node whose parent was filtered out becomes a
+// root instead of disappearing.
+func (s *Service) Tree(ctx context.Context) ([]View, error) {
+	model, err := s.scopedModel(ctx, ListQuery{})
+	if err != nil {
+		return nil, err
+	}
 	var rows []entity.{{.TableGoName}}
 	if err := model.
 {{- if .SortColumn}}
@@ -244,6 +250,19 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		return 0, err
 	}
 {{- end}}
+{{- range .FormFields}}
+{{- if .IsTime}}
+	// The API carries a timestamp as text; the ORM column is a time value.
+	var {{.GoName}}Value *gtime.Time
+	if input.{{.GoName}} != "" {
+		parsed, err := gtime.StrToTime(input.{{.GoName}})
+		if err != nil {
+			return 0, gerror.NewCode(consts.CodeValidationFailed, "{{.Label}}格式不正确")
+		}
+		{{.GoName}}Value = parsed
+	}
+{{- end}}
+{{- end}}
 {{- if .Tree}}
 {{- if .Tree.ParentNullable}}
 	var parentID int64
@@ -281,6 +300,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 {{- range .FormFields}}
 {{- if .IsTreeParent}}
 			{{.GoName}}: {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}},
+{{- else if .IsTime}}
+			{{.GoName}}: {{.GoName}}Value,
 {{- else}}
 			{{.GoName}}: input.{{.GoName}},
 {{- end}}
@@ -322,6 +343,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 {{- range .FormFields}}
 {{- if .IsTreeParent}}
 		{{.GoName}}: {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}},
+{{- else if .IsTime}}
+		{{.GoName}}: {{.GoName}}Value,
 {{- else}}
 		{{.GoName}}: input.{{.GoName}},
 {{- end}}
@@ -368,6 +391,20 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 		return err
 	}
 {{- end}}
+{{- range .FormFields}}
+{{- if .IsTime}}
+	// The API carries a timestamp as text; the ORM column is a time value.
+	// An empty value leaves the stored timestamp untouched.
+	var {{.GoName}}Value *gtime.Time
+	if input.{{.GoName}} != "" {
+		parsed, err := gtime.StrToTime(input.{{.GoName}})
+		if err != nil {
+			return gerror.NewCode(consts.CodeValidationFailed, "{{.Label}}格式不正确")
+		}
+		{{.GoName}}Value = parsed
+	}
+{{- end}}
+{{- end}}
 {{- if .Tree}}
 {{- if .Tree.ParentNullable}}
 	var parentID int64
@@ -396,6 +433,8 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	if input.{{.GoName}} != "" {
 		data.{{.GoName}} = input.{{.GoName}}
 	}
+{{- else if .IsTime}}
+	data.{{.GoName}} = {{.GoName}}Value
 {{- else}}
 	data.{{.GoName}} = input.{{.GoName}}
 {{- end}}

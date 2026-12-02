@@ -33,6 +33,12 @@
 {{- end}}
         <el-button @click="load">查询</el-button>
         <el-button v-permission="'{{.Module}}:create'" type="primary" @click="openCreate">新增{{.MenuName}}</el-button>
+{{- if .HasImport}}
+        <el-button v-permission="'{{.Module}}:import'" type="success" plain @click="importVisible = true">导入{{.MenuName}}</el-button>
+{{- end}}
+{{- if .HasExport}}
+        <el-button v-permission="'{{.Module}}:export'" type="warning" plain @click="exportRows">导出{{.MenuName}}</el-button>
+{{- end}}
       </div>
 
       <el-table v-loading="loading" :data="rows" stripe{{if .Tree}} row-key="id" :tree-props="{ children: 'children' }" default-expand-all{{end}}>
@@ -166,19 +172,54 @@
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
       </template>
     </el-dialog>
+{{- if .HasImport}}
+
+    <el-dialog v-model="importVisible" title="导入{{.MenuName}}" width="520px">
+      <p class="hint">导入只新增记录，不更新已有记录；任意一行不合法都会整批回滚。</p>
+      <div class="import-actions">
+        <el-link type="primary" @click="downloadTemplate">下载导入模板</el-link>
+        <el-upload
+          ref="uploadRef"
+          :auto-upload="false"
+          :show-file-list="false"
+          accept=".xlsx"
+          :on-change="handleImportFile"
+        >
+          <el-button type="primary" :loading="importing">选择文件并导入</el-button>
+        </el-upload>
+      </div>
+    </el-dialog>
+
+    <el-dialog v-model="errorVisible" title="导入失败" width="720px">
+      <el-table :data="importErrors" size="small" max-height="360">
+        <el-table-column prop="row" label="行号" width="90" />
+        <el-table-column prop="column" label="列" width="160" />
+        <el-table-column prop="message" label="问题" />
+      </el-table>
+      <p class="hint">共 <span v-text="importTotalErrors" /> 处问题，最多展示前 100 条。</p>
+    </el-dialog>
+{{- end}}
   </div>
 </template>
 
 <script setup lang="ts">
 import { {{if or .HasDept .Tree}}computed, {{end}}onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { FormInstance, FormRules } from 'element-plus'
+import type { FormInstance, FormRules{{if .HasImport}}, UploadFile, UploadInstance{{end}} } from 'element-plus'
+{{- if .HasImport}}
+import type { ApiError } from '../../../api/errors'
+{{- end}}
+{{- if or .HasImport .HasDept}}
+import type { {{if .HasImport}}ImportErrorData, ImportRowError{{end}}{{if and .HasImport .HasDept}}, {{end}}{{if .HasDept}}DeptNode{{end}} } from '../../../api/types'
+{{- end}}
+{{- if or .HasImport .HasExport}}
+import { downloadBlob, fileTimestamp } from '../../../utils/file'
+{{- end}}
 {{- if .HasDict}}
 import { dictionary } from '../../../packages/dictionary'
 {{- end}}
 {{- if .HasDept}}
 import { deptApi } from '../../../api/rbac'
-import type { DeptNode } from '../../../api/types'
 import { flattenDepts } from '../../../utils/tree'
 {{- end}}
 import { {{.ClientName}}, type {{.GoName}}Item{{range .Details}}, type {{.GoName}}Item{{end}} } from '../../../api/generated/{{.GoPackage}}'
@@ -449,6 +490,66 @@ async function remove(row: {{.GoName}}Item) {
     }
   }
 }
+{{- if .HasImport}}
+
+const importVisible = ref(false)
+const importing = ref(false)
+const errorVisible = ref(false)
+const importErrors = ref<ImportRowError[]>([])
+const importTotalErrors = ref(0)
+const uploadRef = ref<UploadInstance>()
+
+async function downloadTemplate() {
+  try {
+    const blob = await {{.ClientName}}.importTemplate()
+    downloadBlob(blob, `{{.Module}}_import_template.xlsx`)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '模板下载失败')
+  }
+}
+
+async function handleImportFile(file: UploadFile) {
+  if (!file.raw) {
+    return
+  }
+  importing.value = true
+  try {
+    const data = await {{.ClientName}}.import(file.raw)
+    ElMessage.success(`导入成功 ${data.imported} 条`)
+    importVisible.value = false
+    await load()
+  } catch (e) {
+    showImportErrors(e)
+  } finally {
+    importing.value = false
+    uploadRef.value?.clearFiles()
+  }
+}
+
+// A rejected import reports the rows it refused; they are shown in a table
+// instead of a single message.
+function showImportErrors(error: unknown) {
+  const data = (error as ApiError | undefined)?.data as ImportErrorData | undefined
+  if (data?.errors?.length) {
+    importErrors.value = data.errors
+    importTotalErrors.value = data.totalErrors
+    errorVisible.value = true
+    return
+  }
+  ElMessage.error(error instanceof Error ? error.message : '导入失败')
+}
+{{- end}}
+{{- if .HasExport}}
+
+async function exportRows() {
+  try {
+    const blob = await {{.ClientName}}.exportData({ ...filters })
+    downloadBlob(blob, `{{.Module}}_${fileTimestamp()}.xlsx`)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '导出失败')
+  }
+}
+{{- end}}
 </script>
 
 <style scoped>
@@ -467,6 +568,19 @@ async function remove(row: {{.GoName}}Item) {
   margin-top: 16px;
   justify-content: flex-end;
 }
+{{- if .HasImport}}
+.import-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+.hint {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+{{- end}}
 {{- if .HasDetails}}
 .details {
   margin-top: 16px;

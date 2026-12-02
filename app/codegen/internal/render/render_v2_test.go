@@ -97,7 +97,7 @@ func TestV1ScopeKeepsOriginalOutput(t *testing.T) {
 func TestRenderRejectsUnimplementedCapabilities(t *testing.T) {
 	s, table := demoSpec(t)
 	s.Version = 2
-	s.Import = true
+	s.BatchField = "status"
 	if _, err := Files(s, table, nil, "example.com/project"); err == nil || !strings.Contains(err.Error(), "尚未实现") {
 		t.Fatalf("err = %v, want an unimplemented-capability error", err)
 	}

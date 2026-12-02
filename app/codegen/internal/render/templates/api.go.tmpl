@@ -1,6 +1,11 @@
 package v1
 
-import "github.com/gogf/gf/v2/frame/g"
+import (
+	"github.com/gogf/gf/v2/frame/g"
+{{- if .HasImport}}
+	"github.com/gogf/gf/v2/net/ghttp"
+{{- end}}
+)
 
 type Item struct {
 	Id int64 `json:"id"`
@@ -98,3 +103,36 @@ type DeleteReq struct {
 }
 
 type DeleteRes struct{}
+{{- if .HasImport}}
+
+type ImportReq struct {
+	g.Meta `path:"{{.Route}}/import" method:"post" tags:"{{.GoName}}" summary:"导入{{.MenuName}}" mime:"multipart/form-data"`
+	File   *ghttp.UploadFile `json:"file" type:"file" description:"导入文件"`
+}
+
+type ImportRes struct {
+	Imported int `json:"imported"`
+}
+
+type ImportTemplateReq struct {
+	g.Meta `path:"{{.Route}}/import-template" method:"get" tags:"{{.GoName}}" summary:"{{.MenuName}}导入模板"`
+}
+
+type ImportTemplateRes struct{}
+{{- end}}
+{{- if .HasExport}}
+
+type ExportReq struct {
+	g.Meta `path:"{{.Route}}/export" method:"get" tags:"{{.GoName}}" summary:"导出{{.MenuName}}"`
+{{- range .QueryFields}}
+{{- if .Between}}
+	{{.StartName}} string `json:"{{.StartJSON}}"`
+	{{.EndName}} string `json:"{{.EndJSON}}"`
+{{- else}}
+	{{.GoName}} {{.QueryGoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- end}}
+}
+
+type ExportRes struct{}
+{{- end}}

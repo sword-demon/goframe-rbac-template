@@ -96,6 +96,13 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, children map[string]sch
 		{path: path.Join("web/src/api/generated", model.GoPackage+".ts"), template: "client.ts.tmpl", kind: GeneratedOwned},
 		{path: path.Join("web/src/views/system", model.Kebab, "index.vue"), template: "view.vue.tmpl", kind: ScaffoldOnce},
 	}
+	if model.HasImport || model.HasExport {
+		outputs = append(outputs, outputFile{
+			path:     path.Join("app/admin/internal/service", model.GoPackage, "sheet.go"),
+			template: "sheet.go.tmpl",
+			kind:     ScaffoldOnce,
+		})
+	}
 	if model.DataScope == "dept" {
 		outputs = append(outputs, outputFile{
 			path:     path.Join("app/admin/internal/service/scope", "generated_"+model.Module+".go"),
@@ -143,12 +150,6 @@ func ensureCapabilitiesRendered(s spec.Spec) error {
 	var pending []string
 	if s.BatchField != "" {
 		pending = append(pending, "batchField")
-	}
-	if s.Import {
-		pending = append(pending, "import")
-	}
-	if s.Export {
-		pending = append(pending, "export")
 	}
 	if len(pending) > 0 {
 		return fmt.Errorf("模块 %s 声明了尚未实现的能力 %v；对应 v1.5 票完成前不能生成", s.Module, pending)
@@ -212,6 +213,25 @@ type Model struct {
 	// Tree renders the tree module: nested read, ancestor-cycle checks, delete
 	// guard, and a tree-select parent field taken from tree.parentColumn.
 	Tree *TreeModel
+	// HasImport renders the import capability: a header-only template, a
+	// multipart upload and a transactional insert.
+	HasImport bool
+	// HasExport renders the export capability: a filtered, scoped and masked
+	// spreadsheet download.
+	HasExport bool
+	// ImportFields are the columns an import accepts: the writable ones,
+	// without id, timestamps and soft-delete columns.
+	ImportFields []FieldModel
+	// ExportFields are the columns an export writes: the listed ones.
+	ExportFields []FieldModel
+	// HasTimeField reports a timestamp in the form, which the API carries as
+	// text and the ORM column stores as a time value.
+	HasTimeField bool
+	// ImportHasDept reports a department column an import has to resolve.
+	ImportHasDept bool
+	// DeptScope reports a department data scope, which an import checks the
+	// resolved department against.
+	DeptScope bool
 }
 
 // TreeModel is the tree capability of a module. The parent column itself is
@@ -324,6 +344,14 @@ type FieldModel struct {
 	StartJSON      string
 	EndJSON        string
 	RequiredString bool
+	// SheetKind is the spreadsheet kind of the column: text, int, int64,
+	// float, switch, bool, date, dict or dept.
+	SheetKind string
+	// SheetKindGo is the Go name of the sheet kind, so the template can name
+	// the runtime constant.
+	SheetKindGo string
+	// ImportValue reads the column out of a parsed sheet row.
+	ImportValue string
 }
 
 func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Table, importPrefix string) (Model, error) {
@@ -418,7 +446,8 @@ func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Tabl
 			break
 		}
 		if !declared {
-			model.Fields = append(model.Fields, FieldModel{
+			parentColumn, _ := table.Column(treeModel.ParentColumn)
+			synthesized := FieldModel{
 				Column:       treeModel.ParentColumn,
 				GoName:       treeModel.ParentGoName,
 				JSONName:     treeModel.ParentJSONName,
@@ -429,7 +458,11 @@ func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Tabl
 				Form:         true,
 				ZeroValue:    treeModel.ParentZeroValue,
 				IsTreeParent: true,
-			})
+			}
+			synthesized.SheetKind = sheetKind(spec.Field{Column: parentColumn.Name}, schema.KindOf(parentColumn.DBType))
+			synthesized.SheetKindGo = sheetKindNames[synthesized.SheetKind]
+			synthesized.ImportValue = importValue(synthesized)
+			model.Fields = append(model.Fields, synthesized)
 		}
 		model.Tree = treeModel
 	}
@@ -448,6 +481,33 @@ func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Tabl
 		model.Tree.NameJSON = "id"
 		if len(model.ListFields) > 0 {
 			model.Tree.NameJSON = model.ListFields[0].JSONName
+		}
+	}
+	model.HasImport = s.Import
+	model.HasExport = s.Export
+	model.DeptScope = s.DataScope == "dept"
+	// The import writes the writable columns; the export writes the listed
+	// ones. Both exclude id, timestamps and soft-delete columns, because those
+	// are never form fields.
+	model.ImportFields = model.FormFields
+	model.ExportFields = model.ListFields
+	if model.Tree != nil {
+		// A tree export carries the raw parent id, so the hierarchy can be
+		// rebuilt from the file.
+		for _, item := range model.Fields {
+			if !item.IsTreeParent {
+				continue
+			}
+			model.ExportFields = append(model.ExportFields, item)
+			break
+		}
+	}
+	for _, item := range model.FormFields {
+		if item.IsTime {
+			model.HasTimeField = true
+		}
+		if item.IsDept {
+			model.ImportHasDept = true
 		}
 	}
 	for _, detail := range s.Details {
@@ -638,7 +698,7 @@ func detailImports(prefix string, item DetailModel) string {
 }
 
 func seedActions(s spec.Spec) []SeedAction {
-	actions := make([]SeedAction, 0, len(s.Permissions))
+	actions := make([]SeedAction, 0, len(s.Permissions)+2)
 	for _, code := range s.Permissions {
 		name := s.Menu.Name
 		switch {
@@ -652,6 +712,14 @@ func seedActions(s spec.Spec) []SeedAction {
 			name = "删除" + s.Menu.Name
 		}
 		actions = append(actions, SeedAction{Code: code, Name: name})
+	}
+	// The capability codes are not part of the committed permission list: the
+	// generator appends them and the seed writes them idempotently.
+	if s.Import {
+		actions = append(actions, SeedAction{Code: s.Module + ":import", Name: "导入" + s.Menu.Name})
+	}
+	if s.Export {
+		actions = append(actions, SeedAction{Code: s.Module + ":export", Name: "导出" + s.Menu.Name})
 	}
 	return actions
 }
@@ -698,6 +766,9 @@ func buildField(field spec.Field, column schema.Column, kind schema.Kind) (Field
 		item.StartJSON = item.JSONName + "Start"
 		item.EndJSON = item.JSONName + "End"
 	}
+	item.SheetKind = sheetKind(field, kind)
+	item.SheetKindGo = sheetKindNames[item.SheetKind]
+	item.ImportValue = importValue(item)
 	switch field.Query {
 	case "eq":
 		item.QueryGoType = "*" + goType
@@ -713,6 +784,71 @@ func buildField(field spec.Field, column schema.Column, kind schema.Kind) (Field
 		item.QueryGoType = "*time.Time"
 	}
 	return item, nil
+}
+
+// sheetKindNames maps a sheet kind to the runtime constant that names it.
+var sheetKindNames = map[string]string{
+	"text":   "Text",
+	"int":    "Int",
+	"int64":  "Int64",
+	"float":  "Float",
+	"switch": "Switch",
+	"bool":   "Bool",
+	"date":   "Date",
+	"dict":   "Dict",
+	"dept":   "Dept",
+}
+
+// sheetKind is the spreadsheet kind of a column. The control decides first:
+// a department column and a dictionary column carry their own semantics, and
+// the status column is the 0/1 switch.
+func sheetKind(field spec.Field, kind schema.Kind) string {
+	switch {
+	case field.Control == "dept":
+		return "dept"
+	case field.Dict != "":
+		return "dict"
+	case field.Column == "status":
+		return "switch"
+	}
+	switch kind {
+	case schema.KindInt:
+		return "int"
+	case schema.KindInt64:
+		return "int64"
+	case schema.KindFloat:
+		return "float"
+	case schema.KindBool:
+		return "bool"
+	case schema.KindTime:
+		return "date"
+	default:
+		return "text"
+	}
+}
+
+// importValue reads a column out of a parsed sheet row. The accessor follows
+// the column kind, so a parsed cell lands in the type the ORM expects.
+func importValue(item FieldModel) string {
+	switch item.SheetKind {
+	case "int", "switch":
+		return fmt.Sprintf("row.Int(%q)", item.Column)
+	case "int64", "dept":
+		return fmt.Sprintf("row.Int64(%q)", item.Column)
+	case "float":
+		return fmt.Sprintf("row.Float(%q)", item.Column)
+	case "bool":
+		return fmt.Sprintf("row.Bool(%q)", item.Column)
+	case "date":
+		return fmt.Sprintf("row.Time(%q)", item.Column)
+	case "dict":
+		if item.DictNumeric {
+			return fmt.Sprintf("row.Int64(%q)", item.Column)
+		}
+		return fmt.Sprintf("row.Text(%q)", item.Column)
+	default:
+		return fmt.Sprintf("row.Text(%q)", item.Column)
+	}
 }
 
 func maskFunc(mask string) string {

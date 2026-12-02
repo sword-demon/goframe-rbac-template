@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 
@@ -178,6 +180,38 @@ func (s *Service) Move(ctx context.Context, id, parentID int64) error {
 	}
 	s.audit.RecordFor(ctx, "dept", "dept.move", id, map[string]any{"parentId": parentID})
 	return nil
+}
+
+// ResolveByNameOrID resolves a department by its id or by its unique name, so
+// a spreadsheet can address a department either way. A name that matches
+// several departments is rejected instead of picking one of them.
+func ResolveByNameOrID(ctx context.Context, raw string) (int64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, gerror.NewCode(consts.CodeValidationFailed, "部门不能为空")
+	}
+	if id, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		var row entity.SysDept
+		if err = dao.SysDept.Ctx(ctx).Where(dao.SysDept.Columns().Id, id).Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if row.Id == 0 {
+			return 0, gerror.NewCode(consts.CodeNotFound, "部门不存在")
+		}
+		return row.Id, nil
+	}
+	var rows []entity.SysDept
+	if err := dao.SysDept.Ctx(ctx).Where(dao.SysDept.Columns().Name, trimmed).Scan(&rows); err != nil {
+		return 0, err
+	}
+	switch len(rows) {
+	case 0:
+		return 0, gerror.NewCode(consts.CodeNotFound, "部门不存在")
+	case 1:
+		return rows[0].Id, nil
+	default:
+		return 0, gerror.NewCode(consts.CodeConflict, "部门名称不唯一")
+	}
 }
 
 func (s *Service) ensureExists(ctx context.Context, id int64) error {

@@ -43,4 +43,19 @@ export const {{.ClientName}} = {
   remove(id: number) {
     return http.delete<never, Record<string, never>>(`{{.Route}}/${id}`)
   },
+{{- if .HasImport}}
+  importTemplate() {
+    return http.get<never, Blob>('{{.Route}}/import-template', { responseType: 'blob' })
+  },
+  import(file: File) {
+    const data = new FormData()
+    data.append('file', file)
+    return http.post<never, { imported: number }>('{{.Route}}/import', data)
+  },
+{{- end}}
+{{- if .HasExport}}
+  exportData(params: Record<string, unknown>) {
+    return http.get<never, Blob>('{{.Route}}/export', { params, responseType: 'blob' })
+  },
+{{- end}}
 }

@@ -44,6 +44,8 @@ var (
 	CodeValidationFailed   = NewBizCode(40002, "REQUEST_VALIDATION_FAILED", 422, "参数校验失败")
 	CodeInvalidConfigValue = NewBizCode(40003, "VALIDATION_INVALID_CONFIG_VALUE", 422, "参数值不符合声明的类型")
 	CodeTreeCycle          = NewBizCode(40004, "VALIDATION_TREE_CYCLE", 422, "不能把节点挂到自己的子树下")
+	CodeImportRows         = NewBizCode(40005, "VALIDATION_IMPORT_ROWS", 422, "导入数据超出限制")
+	CodeExportRows         = NewBizCode(40006, "VALIDATION_EXPORT_ROWS", 422, "导出数据超出限制")
 	CodeRateLimited        = NewBizCode(42901, "AUTH_RATE_LIMITED", 429, "请求过于频繁")
 	CodeInternalError      = NewBizCode(50001, "SYSTEM_INTERNAL_ERROR", 500, "内部错误")
 	CodeDatabaseError      = NewBizCode(50002, "SYSTEM_DATABASE_ERROR", 500, "数据操作失败")
