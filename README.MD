@@ -4,9 +4,25 @@ Quick Start:
 - https://goframe.org/quick
 - https://goframe.org/docs/design/project-mono-repo
 
+## What it includes
+
+Delivered through v1.5. MySQL 8 is the default database; PostgreSQL 17 is a peer,
+selected by the `DATABASE_DSN` scheme.
+
+- API token auth, users, roles, menus, departments, button and API permissions
+- Row-level data scope, sensitive-field masking, and audit logs
+- Dictionaries, system parameters, ranks, posts, and a bundled region dataset
+- A scheduler in its own process (`app/job`), with a management UI in the admin console
+- A dev-time code generator (`app/codegen`) for single-table CRUD, master-detail,
+  tree tables, import/export, and batch operations
+- Docker Compose delivery, with an optional Dokploy path
+
+See `docs/roadmap.md` for what landed in each version, and `docs/README.md` for the
+design docs and ADRs.
+
 ## Design
 
-- `docs/README.md` — agreed v1 design, ADRs, and testing plan
+- `docs/README.md` — design docs, ADRs, deployment, and testing plan
 - `AGENTS.md` — contributor and coding guidelines
 
 ## Quick Start
@@ -68,7 +84,8 @@ DATABASE_DSN='mysql:root:root@tcp(127.0.0.1:3307)/goframe_rbac?loc=UTC&parseTime
 ```
 
 It serves `/healthz` and `/readyz` on `:8100` and fires the tasks registered in
-`app/job/internal/task`. See `docs/deployment.md` for its deployment shape.
+`app/job/internal/task`. See `app/job/README.MD` for how a trigger becomes a record,
+and `docs/deployment.md` for its deployment shape.
 
 In another terminal:
 
@@ -86,3 +103,18 @@ To run against PostgreSQL locally, start `postgres:17-alpine` instead, apply
 The integration suite covers both dialects: `cd app/admin && make test-integration`
 (MySQL) or `make test-integration-pg` (PostgreSQL); the scheduler suite runs the
 same way from `app/job`.
+
+## Code generator
+
+`app/codegen` is a dev-time CLI. It does not ship in any image and it does not
+create tables — write a migration first, then point it at the live table:
+
+```bash
+go run ./app/codegen init --table sys_notice_type
+go run ./app/codegen generate --module notice_type
+```
+
+Module specs live in `app/admin/manifest/codegen/`. `version: 1` generates
+single-table CRUD; `version: 2` adds master-detail, tree tables, import/export,
+and batch operations. See `docs/codegen.md` for the commands, the spec fields,
+and what the generator owns versus what you edit.
