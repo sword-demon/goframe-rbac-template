@@ -58,3 +58,27 @@
 - `RBAC_RANK_IN_USE`（409）：职级仍被用户引用。
 - `RBAC_POST_IN_USE`（409）：岗位仍被用户引用。
 - `VALIDATION_INVALID_CONFIG_VALUE`（422）：参数值不符合声明的 `valueType`。
+
+## v1.5 生成模块端点
+
+生成模块的路径由规格的 `route` 决定，权限码按开关追加。基础四码 `<module>:list|create|update|delete` 始终生成。
+
+| 端点 | 权限 | 何时生成 |
+| --- | --- | --- |
+| `GET /<route>/tree` | `<module>:list` | 树表 |
+| `GET /<route>/export` | `<module>:export` | `export: true` |
+| `GET /<route>/import-template`、`POST /<route>/import` | `<module>:import` | `import: true` |
+| `POST /<route>/batch-delete` | `<module>:delete` | 声明了 `batchField` |
+| `POST /<route>/batch-update` | `<module>:batch` | 声明了 `batchField` |
+
+导入与导出按当前列表的筛选条件工作；导入请求为 `multipart/form-data`。批量更新只写 `batchField` 一列，值必须取该字段的可选值。
+
+### v1.5 业务码
+
+- `VALIDATION_TREE_CYCLE`（422）：移动树节点会把它挂到自己的子树下。
+- `VALIDATION_IMPORT_ROWS`（422）：导入行数超出限制。
+- `VALIDATION_EXPORT_ROWS`（422）：导出行数超出限制。
+- `VALIDATION_BATCH_SIZE`（422）：单次批量操作超过 500 条。
+- `RBAC_TREE_HAS_CHILDREN`（409）：树节点仍有子节点，单条与批量删除都拒绝。
+
+导入校验失败仍返回 `422`，响应 `data` 给出 `totalErrors` 与最多前 100 条 `errors`（`{row, column, message}`）。批量操作整批一个事务，任一行失败全部回滚；成功时写一条汇总审计，detail 记数量与最多前 100 个 id。

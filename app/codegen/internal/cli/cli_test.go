@@ -226,3 +226,121 @@ func TestGenerateRefusesUnconfirmedDrift(t *testing.T) {
 		t.Fatalf("forced run must render files:\n%s", stdout)
 	}
 }
+
+// TestValidateRejectsCapabilityFailures covers the v2 rules the CLI must
+// report itself: an illegal capability combination, a dept scope without a
+// dept form field, an unusable batchField, and more child tables than the
+// cap. --force cannot bypass any of them, and nothing is rendered.
+func TestValidateRejectsCapabilityFailures(t *testing.T) {
+	deptTable := demoTable()
+	deptTable.Columns = append(deptTable.Columns, schema.Column{
+		Name: "dept_id", DBType: "bigint", HasDefault: true, Default: "0",
+	})
+	children := map[string]schema.Table{"sys_demo_item": childTable()}
+
+	cases := []struct {
+		name    string
+		table   schema.Table
+		tables  map[string]schema.Table
+		mutate  func(*spec.Spec)
+		want    string
+		command string
+	}{
+		{
+			name:  "details with import",
+			table: demoTable(), tables: children,
+			mutate:  func(s *spec.Spec) { s.Details = oneDetail(); s.Import = true },
+			want:    "主子表不能组合导入",
+			command: "validate",
+		},
+		{
+			name:  "dept scope without dept field",
+			table: deptTable,
+			mutate: func(s *spec.Spec) {
+				s.DataScope = "dept"
+				s.Permissions = append(s.Permissions, "demo:data-scope")
+			},
+			want:    "需要把 dept_id 声明为表单字段",
+			command: "generate",
+		},
+		{
+			name:    "batchField is not selectable",
+			table:   demoTable(),
+			mutate:  func(s *spec.Spec) { s.BatchField = "name" },
+			want:    "batchField 必须是 switch 或字典字段",
+			command: "validate",
+		},
+		{
+			name:  "more than three child tables",
+			table: demoTable(), tables: children,
+			mutate: func(s *spec.Spec) {
+				s.Details = []spec.Detail{
+					oneDetail()[0], oneDetail()[0], oneDetail()[0], oneDetail()[0],
+				}
+			},
+			want:    "主子表最多声明 3 张子表",
+			command: "validate",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loader := stubLoader{table: tc.table}
+			if tc.tables != nil {
+				loader = stubLoader{tables: mergeTables(tc.table, tc.tables)}
+			}
+			root := fixtureRootWith(t, loader)
+			derived, _ := spec.Derive(tc.table, "demo")
+			derived.Version = 2
+			tc.mutate(&derived)
+			if err := spec.Save(spec.Path(root, "demo"), derived); err != nil {
+				t.Fatal(err)
+			}
+
+			args := []string{tc.command, "--module", "demo"}
+			if tc.command == "generate" {
+				args = append(args, "--dry-run", "--force")
+			}
+			code, stdout, stderr := run(t, args...)
+			if code != 1 {
+				t.Fatalf("code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			if !strings.Contains(stdout, tc.want) {
+				t.Fatalf("stdout = %q, want %q", stdout, tc.want)
+			}
+			if strings.Contains(stdout, "--- app/admin/") {
+				t.Fatalf("rejected run must not render files:\n%s", stdout)
+			}
+		})
+	}
+}
+
+func mergeTables(parent schema.Table, children map[string]schema.Table) map[string]schema.Table {
+	tables := map[string]schema.Table{parent.Name: parent}
+	for name, table := range children {
+		tables[name] = table
+	}
+	return tables
+}
+
+func oneDetail() []spec.Detail {
+	return []spec.Detail{{
+		Table:      "sys_demo_item",
+		ForeignKey: "demo_id",
+		Fields:     []spec.Field{{Column: "title", Label: "标题", Control: "input", MaxLength: 64, List: true, Form: true}},
+	}}
+}
+
+func childTable() schema.Table {
+	return schema.Table{
+		Name:    "sys_demo_item",
+		Comment: "示例明细",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "demo_id", DBType: "bigint", HasDefault: true, Default: "0"},
+			{Name: "title", DBType: "varchar", Length: 64, Comment: "标题"},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+}
