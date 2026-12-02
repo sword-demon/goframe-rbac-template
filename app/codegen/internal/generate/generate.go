@@ -43,7 +43,15 @@ func Generate(ctx context.Context, loader TableLoader, root, module string, forc
 	if err != nil {
 		return Result{}, err
 	}
-	problems := spec.Validate(loaded, table)
+	children, err := loadChildren(ctx, loader, loaded)
+	if err != nil {
+		return Result{}, err
+	}
+	others, err := spec.LoadAll(root)
+	if err != nil {
+		return Result{}, err
+	}
+	problems := spec.ValidateAll(loaded, table, children, others)
 	spec.PrintProblems(out, problems)
 	if spec.HasFatal(problems) {
 		return Result{}, fmt.Errorf("规格校验失败，未写入任何文件")
@@ -63,6 +71,26 @@ func Generate(ctx context.Context, loader TableLoader, root, module string, forc
 		return Result{}, err
 	}
 	return Write(root, files, force, dryRun, out)
+}
+
+// loadChildren loads the child tables a v2 aggregate spec declares, so
+// validation can check keys, columns and ownership before rendering.
+func loadChildren(ctx context.Context, loader TableLoader, s spec.Spec) (map[string]schema.Table, error) {
+	if len(s.Details) == 0 {
+		return nil, nil
+	}
+	children := make(map[string]schema.Table, len(s.Details))
+	for _, detail := range s.Details {
+		if detail.Table == "" {
+			continue
+		}
+		table, err := loader.Table(ctx, detail.Table)
+		if err != nil {
+			return nil, fmt.Errorf("加载子表 %s: %w", detail.Table, err)
+		}
+		children[detail.Table] = table
+	}
+	return children, nil
 }
 
 // Write applies the overwrite policy: user-owned scaffold files are skipped

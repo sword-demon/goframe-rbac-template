@@ -188,6 +188,33 @@ func (s *Service) Resolve(ctx context.Context, userID int64) (*Scope, error) {
 	return unionRoleGrants(userID, grants), nil
 }
 
+// ScopeAllows reports whether a resolved scope covers deptID. ALL covers every
+// department; SELF and department scopes only cover their explicit dept set.
+func ScopeAllows(resolved *Scope, deptID int64) bool {
+	if resolved == nil || deptID <= 0 {
+		return false
+	}
+	if resolved.Type == TypeAll {
+		return true
+	}
+	return slices.Contains(resolved.DeptIDs, deptID)
+}
+
+// AllowsDept resolves the current user's effective data scope and reports
+// whether it covers deptID. Generated v2 modules call it before writing
+// dept_id, so a create cannot place a row outside the actor's scope.
+func (s *Service) AllowsDept(ctx context.Context, deptID int64) (bool, error) {
+	userID := mustUserID(ctx)
+	if userID == 0 {
+		return false, gerror.NewCode(consts.CodeForbidden, "登录状态无效")
+	}
+	resolved, err := s.Resolve(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return ScopeAllows(resolved, deptID), nil
+}
+
 func (s *Service) Apply(ctx context.Context, model *gdb.Model, resource Resource) (*gdb.Model, error) {
 	descriptor, ok := lookupScope(resource)
 	if !ok {

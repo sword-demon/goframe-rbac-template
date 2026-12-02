@@ -107,7 +107,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *refresh {
-		return refreshSpec(path, table, *module, *dropColumns, *dryRun, stdout, stderr)
+		return refreshSpec(ctx, loader, root, path, table, *module, *dropColumns, *dryRun, stdout, stderr)
 	}
 	derived, _ := spec.Derive(table, *module)
 	problems := spec.Validate(derived, table)
@@ -144,7 +144,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 // refreshSpec merges the live table into an existing spec. Header choices and
 // existing field settings are kept; new columns are appended; dropped columns
 // are reported and only removed with --drop-columns.
-func refreshSpec(path string, table schema.Table, module string, dropColumns, dryRun bool, stdout, stderr io.Writer) int {
+func refreshSpec(ctx context.Context, loader introspect.Loader, root, path string, table schema.Table, module string, dropColumns, dryRun bool, stdout, stderr io.Writer) int {
 	current, err := spec.Load(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "读取规格 %s: %v\n", path, err)
@@ -154,7 +154,12 @@ func refreshSpec(path string, table schema.Table, module string, dropColumns, dr
 		fmt.Fprintf(stderr, "规格 %s 描述的是 %s/%s，与 %s 不一致\n", path, current.Module, current.Table, table.Name)
 		return 1
 	}
-	merged, changes := spec.Merge(current, table, dropColumns)
+	children, err := loadChildTables(ctx, loader, current)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	merged, changes := spec.MergeAll(current, table, children, dropColumns)
 	for _, change := range changes {
 		switch {
 		case change.Added:
@@ -169,7 +174,12 @@ func refreshSpec(path string, table schema.Table, module string, dropColumns, dr
 		fmt.Fprintln(stdout, "规格已是最新")
 		return 0
 	}
-	problems := spec.Validate(merged, table)
+	others, err := spec.LoadAll(root)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	problems := spec.ValidateAll(merged, table, children, others)
 	spec.PrintProblems(stdout, problems)
 	if spec.HasFatal(problems) {
 		fmt.Fprintln(stderr, "合并结果未通过校验，未写入规格")
@@ -190,6 +200,26 @@ func refreshSpec(path string, table schema.Table, module string, dropColumns, dr
 	}
 	fmt.Fprintf(stdout, "规格已更新 %s\n", path)
 	return 0
+}
+
+// loadChildTables loads the tables an aggregate spec declares, so validation
+// and refresh can check the child columns and foreign keys.
+func loadChildTables(ctx context.Context, loader introspect.Loader, s spec.Spec) (map[string]schema.Table, error) {
+	if len(s.Details) == 0 {
+		return nil, nil
+	}
+	children := make(map[string]schema.Table, len(s.Details))
+	for _, detail := range s.Details {
+		if detail.Table == "" {
+			continue
+		}
+		table, err := loader.Table(ctx, detail.Table)
+		if err != nil {
+			return nil, fmt.Errorf("加载子表 %s: %w", detail.Table, err)
+		}
+		children[detail.Table] = table
+	}
+	return children, nil
 }
 
 func runGenerate(args []string, stdout, stderr io.Writer) int {
@@ -273,7 +303,17 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	problems := spec.Validate(loaded, table)
+	children, err := loadChildTables(ctx, loader, loaded)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	others, err := spec.LoadAll(root)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	problems := spec.ValidateAll(loaded, table, children, others)
 	spec.PrintProblems(stdout, problems)
 	if spec.HasErrors(problems) {
 		return 1

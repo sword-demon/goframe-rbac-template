@@ -29,6 +29,9 @@ import (
 {{- if .DataScope}}
 	"{{.ImportPrefix}}/app/admin/internal/service/scope"
 {{- end}}
+{{- if .ScopeFix}}
+	"{{.ImportPrefix}}/app/admin/internal/service/reqctx"
+{{- end}}
 )
 
 type View struct {
@@ -148,9 +151,30 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 		return 0, err
 	}
 {{- end}}
+{{- if .ScopeFix}}
+	actor, ok := reqctx.UserFrom(ctx)
+	if !ok {
+		return 0, gerror.NewCode(consts.CodeForbidden, "登录状态无效")
+	}
+	if container.Scope == nil {
+		return 0, gerror.NewCode(consts.CodeInternalError, "数据权限未初始化")
+	}
+	allowed, err := container.Scope.AllowsDept(ctx, input.{{.DeptGoName}})
+	if err != nil {
+		return 0, err
+	}
+	if !allowed {
+		return 0, gerror.NewCode(consts.CodeForbidden, "部门超出数据权限范围")
+	}
+{{- end}}
 	id, err := dao.{{.TableGoName}}.Ctx(ctx).Data(do.{{.TableGoName}}{
 {{- range .FormFields}}
 		{{.GoName}}: input.{{.GoName}},
+{{- end}}
+{{- if .ScopeFix}}
+{{- if .HasCreatedBy}}
+		CreatedBy: actor.ID,
+{{- end}}
 {{- end}}
 	}).InsertAndGetId()
 	if err != nil {
@@ -190,6 +214,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 {{- end}}
 	data := do.{{.TableGoName}}{}
 {{- range .FormFields}}
+{{- if not (and $.ScopeFix .IsDept)}}
 {{- if .IsMasked}}
 	// A masked field arrives empty when the caller cannot see the plaintext;
 	// leaving it unset preserves the stored value.
@@ -198,6 +223,7 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 	}
 {{- else}}
 	data.{{.GoName}} = input.{{.GoName}}
+{{- end}}
 {{- end}}
 {{- end}}
 	if _, err := dao.{{.TableGoName}}.Ctx(ctx).

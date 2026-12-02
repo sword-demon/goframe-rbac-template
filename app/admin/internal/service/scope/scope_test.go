@@ -39,6 +39,30 @@ func TestDirectDeptConditionWithoutSelfColumn(t *testing.T) {
 	}
 }
 
+func TestScopeAllows(t *testing.T) {
+	cases := []struct {
+		name     string
+		resolved *Scope
+		deptID   int64
+		want     bool
+	}{
+		{"all covers any department", &Scope{Type: TypeAll}, 9, true},
+		{"department in set", &Scope{Type: TypeDept, DeptIDs: []int64{1, 2}}, 2, true},
+		{"department outside set", &Scope{Type: TypeDept, DeptIDs: []int64{1, 2}}, 3, false},
+		{"self scope covers no department", &Scope{Type: TypeSelf, IncludeSelf: true}, 1, false},
+		{"empty department scope denies", &Scope{Type: TypeDept}, 1, false},
+		{"nil scope denies", nil, 1, false},
+		{"non-positive department denies", &Scope{Type: TypeAll}, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ScopeAllows(tc.resolved, tc.deptID); got != tc.want {
+				t.Fatalf("ScopeAllows(%+v, %d) = %v, want %v", tc.resolved, tc.deptID, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUnionRoleGrantsUnionsDepartments(t *testing.T) {
 	got := unionRoleGrants(42,
 		[]roleGrant{

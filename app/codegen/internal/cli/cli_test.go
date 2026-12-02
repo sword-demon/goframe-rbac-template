@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,13 +21,21 @@ import (
 // stubLoader serves a fixture table, so the command bodies run end to end
 // without a live database.
 type stubLoader struct {
-	table schema.Table
-	err   error
+	table  schema.Table
+	tables map[string]schema.Table
+	err    error
 }
 
-func (s stubLoader) Table(context.Context, string) (schema.Table, error) {
+func (s stubLoader) Table(_ context.Context, name string) (schema.Table, error) {
 	if s.err != nil {
 		return schema.Table{}, s.err
+	}
+	if s.tables != nil {
+		table, ok := s.tables[name]
+		if !ok {
+			return schema.Table{}, fmt.Errorf("unknown table %s", name)
+		}
+		return table, nil
 	}
 	return s.table, nil
 }
@@ -34,6 +43,13 @@ func (s stubLoader) Table(context.Context, string) (schema.Table, error) {
 // fixtureRoot creates a temporary repository root with go.mod, points the
 // command bodies at it, and returns the root.
 func fixtureRoot(t *testing.T, table schema.Table) string {
+	t.Helper()
+	return fixtureRootWith(t, stubLoader{table: table})
+}
+
+// fixtureRootWith installs a loader that can serve more than one table, for
+// aggregate specs whose child tables must be loaded too.
+func fixtureRootWith(t *testing.T, loader introspect.Loader) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/project\n\ngo 1.23\n"), 0o644); err != nil {
@@ -47,7 +63,7 @@ func fixtureRoot(t *testing.T, table schema.Table) string {
 	}
 	previous := openProjectFn
 	openProjectFn = func(context.Context, string, string, io.Writer) (string, string, *sql.DB, introspect.Loader, int) {
-		return root, "mysql:user:pass@tcp(127.0.0.1:1)/db", db, stubLoader{table: table}, 0
+		return root, "mysql:user:pass@tcp(127.0.0.1:1)/db", db, loader, 0
 	}
 	t.Cleanup(func() { openProjectFn = previous })
 	return root
@@ -130,6 +146,50 @@ func TestValidateRejectsIllegalRoute(t *testing.T) {
 	}
 	if !strings.Contains(stdout, `路由 "notice types" 非法`) {
 		t.Fatalf("stdout = %q, want illegal-route finding", stdout)
+	}
+}
+
+func TestRefreshInfersDetailFields(t *testing.T) {
+	parent := demoTable()
+	child := schema.Table{
+		Name:    "sys_demo_item",
+		Comment: "示例明细",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "demo_id", DBType: "bigint", HasDefault: true, Default: "0"},
+			{Name: "title", DBType: "varchar", Length: 64, Comment: "标题"},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+	root := fixtureRootWith(t, stubLoader{tables: map[string]schema.Table{
+		parent.Name: parent,
+		child.Name:  child,
+	}})
+	derived, _ := spec.Derive(parent, "demo")
+	derived.Version = 2
+	derived.Details = []spec.Detail{{Table: child.Name, ForeignKey: "demo_id"}}
+	if err := spec.Save(spec.Path(root, "demo"), derived); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := run(t, "init", "--refresh", "--module", "demo")
+	if code != 0 {
+		t.Fatalf("code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "add   sys_demo_item.title") {
+		t.Fatalf("stdout = %q, want the inferred child column", stdout)
+	}
+	written, err := spec.Load(spec.Path(root, "demo"))
+	if err != nil {
+		t.Fatalf("spec not written: %v", err)
+	}
+	if len(written.Details) != 1 || len(written.Details[0].Fields) != 1 {
+		t.Fatalf("details = %+v, want one inferred field", written.Details)
+	}
+	if field := written.Details[0].Fields[0]; field.Column != "title" || field.Label != "标题" {
+		t.Fatalf("inferred field = %+v", field)
 	}
 }
 

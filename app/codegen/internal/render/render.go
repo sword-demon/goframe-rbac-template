@@ -56,6 +56,9 @@ func Files(s spec.Spec, table schema.Table, importPrefix string) ([]File, error)
 // overrideDir whose base name matches a built-in template replaces it, so a
 // team can pin its own style without editing the generator.
 func FilesWithOverrides(s spec.Spec, table schema.Table, importPrefix, overrideDir string) ([]File, error) {
+	if err := ensureCapabilitiesRendered(s); err != nil {
+		return nil, err
+	}
 	model, err := buildModel(s, table, importPrefix)
 	if err != nil {
 		return nil, err
@@ -110,10 +113,38 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, importPrefix, overrideD
 	return files, nil
 }
 
+// ensureCapabilitiesRendered guards the incremental delivery of v1.5: a spec
+// may declare a capability before the ticket that renders it has landed, but
+// generation must fail loudly instead of writing a module that silently lacks
+// it. Each ticket removes its own entry.
+func ensureCapabilitiesRendered(s spec.Spec) error {
+	var pending []string
+	if len(s.Details) > 0 {
+		pending = append(pending, "details")
+	}
+	if s.Tree != nil {
+		pending = append(pending, "tree")
+	}
+	if s.BatchField != "" {
+		pending = append(pending, "batchField")
+	}
+	if s.Import {
+		pending = append(pending, "import")
+	}
+	if s.Export {
+		pending = append(pending, "export")
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("模块 %s 声明了尚未实现的能力 %v；对应 v1.5 票完成前不能生成", s.Module, pending)
+	}
+	return nil
+}
+
 // Model is the template input. Everything the templates branch on is decided
 // here so the templates stay close to the target source.
 type Model struct {
 	ImportPrefix  string
+	Version       int
 	Module        string
 	GoPackage     string
 	GoName        string
@@ -148,6 +179,13 @@ type Model struct {
 	HasDict       bool
 	HasBetween    bool
 	HasCreatedBy  bool
+	// ScopeFix renders the v2 data-scope create path: created_by/dept_id are
+	// written explicitly and the department is checked against the actor's
+	// effective scope. v1 specs keep their original output.
+	ScopeFix     bool
+	DeptGoName   string
+	DeptJSONName string
+	HasDept      bool
 }
 
 // SeedAction is one generated permission row's code and display name.
@@ -184,6 +222,7 @@ type FieldModel struct {
 	IsMasked       bool
 	Mask           string
 	MaskFunc       string
+	IsDept         bool
 	Between        bool
 	StartName      string
 	EndName        string
@@ -195,6 +234,7 @@ type FieldModel struct {
 func buildModel(s spec.Spec, table schema.Table, importPrefix string) (Model, error) {
 	model := Model{
 		ImportPrefix: importPrefix,
+		Version:      s.Version,
 		Module:       s.Module,
 		GoPackage:    spec.GoPackage(s.Module),
 		GoName:       spec.GoName(s.Module),
@@ -213,6 +253,7 @@ func buildModel(s spec.Spec, table schema.Table, importPrefix string) (Model, er
 		DataScope:    s.DataScope,
 		Audit:        s.Audit,
 		HasCreatedBy: hasColumn(table, "created_by"),
+		ScopeFix:     s.Version >= 2 && s.DataScope == "dept",
 	}
 
 	primary, ok := table.PrimaryKey()
@@ -259,6 +300,14 @@ func buildModel(s spec.Spec, table schema.Table, importPrefix string) (Model, er
 		if item.IsMasked {
 			model.HasMasked = true
 		}
+		if item.IsDept && item.Form {
+			model.HasDept = true
+			model.DeptGoName = item.GoName
+			model.DeptJSONName = item.JSONName
+		}
+	}
+	if model.ScopeFix && model.DeptGoName == "" {
+		return Model{}, fmt.Errorf("dataScope: dept 的 version: 2 模块需要 dept 表单字段")
 	}
 	for _, item := range model.Fields {
 		if item.List || item.Form {
@@ -310,6 +359,7 @@ func buildField(field spec.Field, column schema.Column, kind schema.Kind) (Field
 		IsTime:         isTime,
 		IsStatus:       field.Column == "status",
 		RequiredString: field.Required && isString,
+		IsDept:         field.Control == "dept",
 	}
 	if field.Dict != "" {
 		item.IsDict = true

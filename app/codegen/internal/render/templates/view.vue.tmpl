@@ -43,6 +43,12 @@
             <el-tag :type="row.{{.JSONName}} === 1 ? 'success' : 'info'" v-text="row.{{.JSONName}} === 1 ? '启用' : '禁用'" />
           </template>
         </el-table-column>
+{{- else if .IsDept}}
+        <el-table-column label="{{.Label}}" min-width="140">
+          <template #default="{ row }">
+            <span v-text="deptNames[row.{{.JSONName}}] ?? row.{{.JSONName}}" />
+          </template>
+        </el-table-column>
 {{- else if .IsDict}}
         <el-table-column label="{{.Label}}" min-width="140">
           <template #default="{ row }">
@@ -83,6 +89,10 @@
           <el-input-number v-model="form.{{.JSONName}}" :min="0" />
 {{- else if eq .Control "switch"}}
           <el-switch v-model="form.{{.JSONName}}" :active-value="1" :inactive-value="0" />
+{{- else if .IsDept}}
+          <el-select v-model="form.{{.JSONName}}" filterable placeholder="{{.Label}}">
+            <el-option v-for="dept in flatDepts" :key="dept.id" :label="dept.label" :value="dept.id" />
+          </el-select>
 {{- else if .IsDict}}
           <el-select v-model="form.{{.JSONName}}" placeholder="{{.Label}}" clearable>
             <el-option v-for="option in dictOptions['{{.JSONName}}']" :key="option.value" :label="option.label" :value="option.value" />
@@ -104,11 +114,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { {{if .HasDept}}computed, {{end}}onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 {{- if .HasDict}}
 import { dictionary } from '../../../packages/dictionary'
+{{- end}}
+{{- if .HasDept}}
+import { deptApi } from '../../../api/rbac'
+import type { DeptNode } from '../../../api/types'
+import { flattenDepts } from '../../../utils/tree'
 {{- end}}
 import { {{.ClientName}}, type {{.GoName}}Item } from '../../../api/generated/{{.GoPackage}}'
 
@@ -149,6 +164,24 @@ const filters = reactive<Filters>({
 {{- end}}
 {{- end}}
 })
+
+{{- if .HasDept}}
+
+const depts = ref<DeptNode[]>([])
+const flatDepts = computed(() => flattenDepts(depts.value))
+const deptNames = computed(() =>
+  Object.fromEntries(flatDepts.value.map((dept) => [dept.id, dept.label.trim()]))
+)
+
+async function loadDepts() {
+  try {
+    const data = await deptApi.tree()
+    depts.value = data.list
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '部门加载失败')
+  }
+}
+{{- end}}
 
 {{- if .HasDict}}
 
@@ -209,7 +242,15 @@ const rules: FormRules = {
 {{- end}}
 }
 
+{{- if .HasDept}}
+onMounted(async () => {
 {{- if .HasDict}}
+  await loadDictionaries()
+{{- end}}
+  await loadDepts()
+  await load()
+})
+{{- else if .HasDict}}
 onMounted(async () => {
   await loadDictionaries()
   await load()

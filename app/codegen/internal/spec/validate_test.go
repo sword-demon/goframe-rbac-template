@@ -85,7 +85,7 @@ func TestValidateRejectsBadSpecs(t *testing.T) {
 		name   string
 		mutate func(*Spec)
 	}{
-		{"wrong version", func(s *Spec) { s.Version = 2 }},
+		{"wrong version", func(s *Spec) { s.Version = 3 }},
 		{"bad module", func(s *Spec) { s.Module = "Demo" }},
 		{"bad route", func(s *Spec) { s.Route = "demos" }},
 		{"trailing slash route", func(s *Spec) { s.Route = "/demos/" }},
