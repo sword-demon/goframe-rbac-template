@@ -1,7 +1,7 @@
 # 代码生成器
 
-> v1.4 已落地：MySQL 8 与 PostgreSQL 17 上都完成了反查、生成、漂移检测与端到端验收。
-> 完整设计以本文件与 [`.scratch/rbac-v1.4/spec.md`](../.scratch/rbac-v1.4/spec.md) 为准；决策背景见 ADR-0024（开发期 CLI）、ADR-0025（扩展点注册）、ADR-0026（规格与表结构分离）。
+> v1.5 已落地：在 v1.4 的单表 CRUD 之上增加主子表、树表、导入导出与批量操作；MySQL 8 与 PostgreSQL 17 上都完成了反查、golden、生成物编译与端到端验收。
+> 完整设计以本文件与 [`.scratch/rbac-v1.5/spec.md`](../.scratch/rbac-v1.5/spec.md) 为准；决策背景见 ADR-0024（开发期 CLI）、ADR-0025（扩展点注册）、ADR-0026（规格与表结构分离）、[ADR-0027](adr/0027-codegen-v2-composition-and-shared-runtime.md)（v2 组合与共享运行时）。
 
 ## 它做什么
 
@@ -15,7 +15,7 @@
 
 - 不生成建表 DDL —— 迁移仍是 schema 的唯一来源。
 - 不生成测试、不做 admin 内的运行期页面。
-- 不支持主子表、树表、导入导出、文件上传、批量操作。
+- 不支持文件上传；主子表、树表、导入导出与批量操作见下方「v1.5 能力」。
 - 不进入任何生产镜像。
 
 ## 前提
@@ -121,6 +121,36 @@ fields:
 - `audit: true` 时 create / update / delete 各写一条 `<module>.create|update|delete` 审计；默认关闭。
 - `validate` 报告新增/删除列；`init --refresh` 合并新列并保留用户设置，不自动删列（票 04）。
 
+## v1.5 能力
+
+v1.5 的规格写 `version: 2`。`details`、`tree`、`import`、`export`、`batchField` 出现在 `version: 1` 的规格里会被 `validate` 拒绝；`version: 1` 的单表规格原样继续生成。
+
+```yaml
+version: 2
+module: contact
+table: sys_contact
+batchField: status   # 必须是 switch 或 dict 字段；省略则不生成批量端点
+import: true         # 省略或 false 则不生成
+export: true
+```
+
+- **主子表**：`details` 声明最多 3 张子表，每张给出 `table`、`foreignKey` 与字段。保存时按 diff 增改删，主表删除级联子表，审计记一条摘要。子表不能与树、导入、导出或批量组合，也不能被另一个模块占用。
+- **树表**：`tree.parentColumn` 指向本表的整数父节点列。生成 `GET /<route>/tree`（复用 `<module>:list`）；移动时校验祖先链，成环返回 `VALIDATION_TREE_CYCLE`（422）；节点仍有子节点时删除返回 `RBAC_TREE_HAS_CHILDREN`（409）。树表不能组合导入。
+- **导入导出**：`import: true` 生成 `GET /<route>/import-template` 与 `POST /<route>/import`（权限 `<module>:import`），整批一个事务，任一行失败全部回滚，逐行错误放在响应 `data.errors`（最多前 100 条）并带 `totalErrors`；行数超限返回 `VALIDATION_IMPORT_ROWS`（422）。`export: true` 生成 `GET /<route>/export`（权限 `<module>:export`），按当前筛选输出，超限返回 `VALIDATION_EXPORT_ROWS`（422），脱敏字段按列表同样的规则遮蔽。
+- **批量**：`batchField` 生成 `POST /<route>/batch-delete`（复用 `<module>:delete`）与 `POST /<route>/batch-update`（权限 `<module>:batch`，值只能取该字段的可选值）。单次超过 500 条返回 `VALIDATION_BATCH_SIZE`（422）；整批一个事务，任一行失败全部回滚；提交后写一条 `<module>.batch_delete` / `.batch_update` 汇总审计，detail 记数量与最多前 100 个 id。树表的批量删除沿用「有子节点则整批 409」。
+- **数据权限**：`version: 2` 且 `dataScope: dept` 时，`dept_id` 必须声明为 `control: dept` 的表单字段，否则 `validate` 报错。create 与导入写入 `created_by`（当前用户）和 `dept_id`（表单值，并校验在操作者数据范围内）；update 与批量更新不改这两列。
+- 权限种子仍写基础四码，生成器按开关追加 `<module>:import` / `:export` / `:batch`，不新增菜单；前端按钮按权限码显隐。
+
+能力组合、缺部门字段、非法 `batchField`、子表超过 3 张都是硬错误：`validate` 返回 1，`generate` 拒绝写入，`--force` 不能绕过。
+
+v1.5 额外的产物（归属沿用下表，脚手架一次的存在即跳过）：
+
+| 文件 | 何时生成 | 归属 |
+| --- | --- | --- |
+| `app/admin/internal/service/<pkg>/<detail>.go` | 每张子表一个 | 脚手架一次 |
+| `app/admin/internal/service/<pkg>/sheet.go` | `import` 或 `export` | 脚手架一次 |
+| `app/admin/internal/service/<pkg>/batch.go` | 声明了 `batchField` | 脚手架一次 |
+
 ## 命名映射
 
 以 `sys_notice_type` 为例：
@@ -208,9 +238,9 @@ fields:
 
 ## 测试
 
-- golden：最小表 `sys_demo` 与富表 `sys_notice_type` 的全部产物，外加 `manifest.txt`（路径 + 归属策略）。模板或归属改动会逐字节失败，确认后用 `go test ./app/codegen/internal/render/ -run Golden -update` 重写。
+- golden：最小表 `sys_demo`、富表 `sys_notice_type`、主子表 `contract`（主表 + 2 张子表）、树表 `category`、以及带导入导出与批量的单表 `contact`，五个 fixture 的全部产物外加 `manifest.txt`（路径 + 归属策略）。模板或归属改动会逐字节失败，确认后用 `go test ./app/codegen/internal/render/ -run Golden -update` 重写。
 - 反查与管线：MySQL 8 与 PostgreSQL 17 同一套测试体（`TEST_DATABASE_DSN` 的 scheme 选方言、DDL 与反查器）。`app/codegen/integration` 从活表反查、推导规格、渲染并与 golden 比较；`sys_demo` 的推导结果还必须与提交的规格完全相等。漂移用例覆盖新增列拒绝、`--refresh` 合并且保留删列、`--drop-columns` 后恢复生成、重复生成零写入。
-- CLI：缺主键、未知类型（警告但写规格）、非法路由、未确认漂移拒绝生成与 `--force` 绕过，全部通过 `openProjectFn` 注入夹具表，不需要数据库。
+- CLI：缺主键、未知类型（警告但写规格）、非法路由、未确认漂移拒绝生成与 `--force` 绕过，以及 v1.5 的硬错误（主子表组合导入、缺部门表单字段、非法 `batchField`、子表超过 3 张），全部通过 `openProjectFn` 注入夹具表，不需要数据库；硬错误在 `--force` 下同样拒绝且不渲染任何文件。
 - 编译与类型检查：`bash hack/test-codegen.sh <mysql|postgres> --verify` 在干净检出里跑真实 CLI（`init` → `generate`，富表用提交的规格），再执行 `go build ./...` 与 `npm run typecheck`；结束时删除生成的演示文件。CI 的 `codegen` job 在双库 matrix 上跑这条命令。
 - 端到端人工验收见 `docs/testing.md`。
 

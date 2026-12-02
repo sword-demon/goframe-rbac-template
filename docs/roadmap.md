@@ -53,6 +53,16 @@
 - 规格：[`.scratch/rbac-v1.4/spec.md`](../.scratch/rbac-v1.4/spec.md)（已解决）
 - 验收证据见 [testing.md](testing.md) 的 v1.4 小节
 
+## v1.5: 代码生成器增强（已交付）
+
+- 规格升级到 `version: 2`，新增主子表（`details`，最多 3 张子表，diff 保存与级联删除）、树表（`tree`，祖先链防环与有子节点删除保护）、导入导出（`import` / `export`，整批事务与逐行错误）与批量操作（`batchField`，单次 500 条上限、整批事务、一条汇总审计）（[ADR-0027](adr/0027-codegen-v2-composition-and-shared-runtime.md)）
+- 共享运行时放在 `app/admin/internal/service/` 的 `aggregate`、`tree`、`sheet`、`batch` 四个包；生成代码只做装配
+- `dataScope: dept` 的 v2 模块必须把 `dept_id` 声明为表单字段；create 与导入写入 `created_by` 和范围内的 `dept_id`
+- 新增业务码 `VALIDATION_TREE_CYCLE`、`VALIDATION_IMPORT_ROWS`、`VALIDATION_EXPORT_ROWS`、`VALIDATION_BATCH_SIZE`（422）与 `RBAC_TREE_HAS_CHILDREN`（409）
+- 五个 fixture 的全产物 golden、CLI 失败路径与双库 CI matrix 锁住产物与行为
+- 规格：[`.scratch/rbac-v1.5/spec.md`](../.scratch/rbac-v1.5/spec.md)（已解决）
+- 验收证据见 [testing.md](testing.md) 的 v1.5 小节
+
 ## Next
 
 - 待规划

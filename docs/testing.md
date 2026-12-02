@@ -104,6 +104,35 @@ DATABASE_DSN="$DSN" go run .   # :8000
 - 生成的 `CreateReq` 只包含规格里 `form: true` 的业务字段；`dept_id` / `created_by` 不出现在载荷里，因此通过 API 建的行 `dept_id` 为 0，验收中用 SQL 赋了部门再验证 `DEPT` 过滤。数据权限仍按表中的 `dept_id` 正确过滤。
 - 生成器只把数据库的唯一键冲突映射为 `CodeConflict`；fixture DDL 没有唯一索引，所以重复 `code` 被接受。需要唯一约束时应在迁移里声明。
 
+## v1.5 代码生成验收证据
+
+自动化部分（命令与结果一一对应）：
+
+| # | 验收口径 | 证据命令 | 结果 |
+| --- | --- | --- | --- |
+| 1 | 全产物 golden | `go test ./app/codegen/internal/render/ -run Golden -count=1` | 五个 fixture（`demo`、`rich`、主子表 `aggregate`、树表 `tree`、导入导出与批量 `sheet`）的全部产物与 `manifest.txt` 逐字节一致；模板或归属策略改动会直接失败 |
+| 2 | CLI 失败路径 | `go test ./app/codegen/internal/cli/ -count=1` | 在 v1.4 的缺主键、未知类型、非法路由、未确认漂移之外，`TestValidateRejectsCapabilityFailures` 覆盖主子表组合导入、缺部门表单字段、非法 `batchField`、子表超过 3 张；四处均返回 1 且不渲染任何文件，其中缺部门字段在 `--force` 下同样拒绝 |
+| 3 | 双库反查 + 生成 | `TEST_DATABASE_DSN=... go test -tags integration ./app/codegen/integration -count=1 -v` | MySQL 8 与 PostgreSQL 17 同一套测试体，五个 fixture 的推导与生成树都与 golden 一致 |
+| 4 | 编译与类型检查 | `bash hack/test-codegen.sh <dialect> --verify` | 真实 CLI 生成 `demo`、`notice_type`、`contract`、`category`、`contact` 五个模块，`go build ./...` 与 `npm run typecheck` 通过，脚本退出时删除生成文件 |
+| 5 | CI | `.github/workflows/ci.yml` 的 `codegen` job | 双库 matrix 各跑 `hack/test-codegen.sh <dialect> --verify`；`python3 hack/check-ci-contract.py` 守卫该命令与前端类型检查 |
+
+### 人工端到端验收（PostgreSQL 17；MySQL 8 受阻于磁盘）
+
+在一次性库 `codegen_e2e` 上，用 `app/codegen/integration/pipeline_test.go` 的 fixture DDL 建 `sys_contract`（含 2 张子表）、`sys_category`、`sys_contact`，规格直接用提交的 `aggregate.yaml`、`tree.yaml`、`sheet.yaml`，再 `generate` 三个模块、`migrate up`、`seed`，服务监听 `:8015`。
+
+| 口径 | 操作 | 观察结果 |
+| --- | --- | --- |
+| 主子表 | `POST /api/v1/contracts` 带 1 条条款与 1 个附件，再 `PUT` 换成另一条条款并清空附件 | 201，返回 `id`；更新后旧条款 `deleted_at` 非 0、新条款存活 1 行、附件表 0 行，审计 `contract.update` 的 detail 记 `created:1, deleted:1` |
+| 主子表删除 | `DELETE /api/v1/contracts/{id}` | 200；主表与子表行一并软删除 |
+| 树 | 建根与子节点，把根的 `parentId` 改为子节点 | 422 `VALIDATION_TREE_CYCLE` |
+| 树删除保护 | 删除仍有子节点的根 | 409 `RBAC_TREE_HAS_CHILDREN`；`GET /api/v1/categorys/tree` 返回根包含子的嵌套 |
+| 导入失败回滚 | 导入一行级别不在字典 `contact_level` 内的数据 | 422 `REQUEST_VALIDATION_FAILED`，`data.errors` 指出第 2 行「级别」；`sys_contact` 中没有该行 |
+| 导入成功 | 导入张三、李四两行 | `data.imported` 为 2 |
+| 导出 | 管理员与仅 `contact:list`、`contact:export` 的用户分别导出 | 管理员（`sensitive:view`）电话为明文 `13800000001`；只读用户为 `138****0001` |
+| 批量 | `POST /api/v1/contacts/batch-update` 把两行 `status` 置 0，再 `batch-delete` | 两次 `affected` 均为 2；两行 `status=0` 且 `deleted_at` 非 0，存活行 0，`contact.batch_update` 审计恰好 1 条 |
+
+上表是 PostgreSQL 17 的观察结果。MySQL 8 这次没能跑：`mysql:8.0` 在初始化 InnoDB 时以 `No space left on device`（OS error 28）退出，OrbStack 的磁盘镜像已用满 71 GiB，而可回收的 41 GiB 卷与 10 GiB 构建缓存都属于其他项目，没有清理。MySQL 与 PostgreSQL 的生成、编译与类型检查已由 `hack/test-codegen.sh --verify` 的双库 matrix 覆盖，缺的只是这一次人工走查。
+
 ## 验收清单
 
 - 认证：登录成功/失败、5 次失败锁定、刷新轮换、旧刷新令牌重放触发令牌族撤销、登出撤销、禁用用户令牌立即失效。
@@ -118,9 +147,10 @@ DATABASE_DSN="$DSN" go run .   # :8000
 - v1.2 双库：见 v1.2 小节的 12 组证据表。
 - v1.3 调度：见「v1.3 调度验收证据」小节的单元/集成包清单与票 07 的逐条命令。
 - v1.4 代码生成：见「v1.4 代码生成验收证据」小节的自动化 5 项与 MySQL 人工端到端 7 项（生成、迁移、种子、登录、CRUD、脱敏、审计、数据权限）。
+- v1.5 代码生成增强：见「v1.5 代码生成验收证据」小节的自动化 5 项与 PostgreSQL 人工端到端（主子表 diff 与级联、树防环与删除保护、导入回滚与成功、导出脱敏、批量更新删除与汇总审计）；MySQL 8 的同一次走查因 Docker 磁盘写满没有跑成。
 
 ## 当前状态
 
 - 单元测试：`mask`、令牌哈希、前端树工具、权限指令、路由守卫、动态路由安装/清理、令牌刷新队列、authz 决策与拒绝审计；`boot` 的方言判定、PG DSN UTC 归一化、区划 CSV 完整性；调度的 `task` 注册表、`schedule` cron 翻译与 reconcile、`job` 重叠与保留期。
-- 集成测试（两库同跑）：认证、授权、数据权限、敏感字段与 API 契约、软删除、v1.1 基础数据、v1.2 的跨库断言（大小写、`detail` 往返、时间戳前进），v1.3 调度的认领/重叠/租约/失败/手动触发/reconcile，以及 v1.4 代码生成器的反查 + golden + 漂移/刷新管线。
+- 集成测试（两库同跑）：认证、授权、数据权限、敏感字段与 API 契约、软删除、v1.1 基础数据、v1.2 的跨库断言（大小写、`detail` 往返、时间戳前进），v1.3 调度的认领/重叠/租约/失败/手动触发/reconcile，以及 v1.4 代码生成器的反查 + golden + 漂移/刷新管线，v1.5 的主子表、树表、导入导出与批量则由五个 fixture 的 golden、CLI 失败路径与双库端到端验收覆盖。
 - 已无「待补」项。原先挂起的「权限删除后立即拒绝」实际由两条既有断言共同保证：撤销角色的权限后同一会话立即 403（`TestCasbinPermissionGrantAndRevoke`）；删除仍被角色引用的权限返回 409（`TestPermissionLifecycleAndGuards`），因此可被删除的权限必然已无角色持有。
