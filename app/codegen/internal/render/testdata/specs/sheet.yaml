@@ -67,5 +67,6 @@ fields:
       list: true
       form: true
       query: between
+batchField: status
 import: true
 export: true

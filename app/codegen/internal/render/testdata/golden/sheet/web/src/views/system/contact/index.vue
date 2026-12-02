@@ -29,9 +29,12 @@
         <el-button v-permission="'contact:create'" type="primary" @click="openCreate">新增联系人</el-button>
         <el-button v-permission="'contact:import'" type="success" plain @click="importVisible = true">导入联系人</el-button>
         <el-button v-permission="'contact:export'" type="warning" plain @click="exportRows">导出联系人</el-button>
+        <el-button v-permission="'contact:delete'" type="danger" plain :disabled="selected.length === 0" @click="batchRemove">批量删除</el-button>
+        <el-button v-permission="'contact:batch'" type="primary" plain :disabled="selected.length === 0" @click="openBatchUpdate">批量更新</el-button>
       </div>
 
-      <el-table v-loading="loading" :data="rows" stripe>
+      <el-table v-loading="loading" :data="rows" stripe @selection-change="onSelectionChange">
+        <el-table-column type="selection" width="48" />
         <el-table-column prop="name" label="名称" min-width="140" />
         <el-table-column prop="code" label="编码" min-width="140" />
         <el-table-column prop="phone" label="联系电话" min-width="140" />
@@ -133,6 +136,21 @@
       </el-table>
       <p class="hint">共 <span v-text="importTotalErrors" /> 处问题，最多展示前 100 条。</p>
     </el-dialog>
+
+    <el-dialog v-model="batchVisible" title="批量更新状态" width="420px">
+      <el-form label-width="80px">
+        <el-form-item label="状态">
+          <el-select v-model="batchValue" placeholder="状态">
+            <el-option label="启用" :value="1" />
+            <el-option label="禁用" :value="0" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchSaving" @click="confirmBatchUpdate">确定</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -170,6 +188,14 @@ interface Filters {
 
 const loading = ref(false)
 const saving = ref(false)
+const selected = ref<ContactItem[]>([])
+const batchVisible = ref(false)
+const batchSaving = ref(false)
+const batchValue = ref<number>(1)
+
+function onSelectionChange(rows: ContactItem[]) {
+  selected.value = rows
+}
 const rows = ref<ContactItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -330,6 +356,40 @@ async function remove(row: ContactItem) {
     if (e instanceof Error) {
       ElMessage.error(e.message)
     }
+  }
+}
+
+async function batchRemove() {
+  try {
+    await ElMessageBox.confirm(`确认删除选中的 ${selected.value.length} 条联系人？`, '批量删除', { type: 'warning' })
+    await contactApi.batchDelete(selected.value.map((row) => row.id))
+    ElMessage.success('已删除')
+    selected.value = []
+    await load()
+  } catch (e) {
+    if (e instanceof Error) {
+      ElMessage.error(e.message)
+    }
+  }
+}
+
+function openBatchUpdate() {
+  batchValue.value = 1
+  batchVisible.value = true
+}
+
+async function confirmBatchUpdate() {
+  batchSaving.value = true
+  try {
+    await contactApi.batchUpdate(selected.value.map((row) => row.id), batchValue.value)
+    ElMessage.success('已更新')
+    batchVisible.value = false
+    selected.value = []
+    await load()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '更新失败')
+  } finally {
+    batchSaving.value = false
   }
 }
 

@@ -20,15 +20,14 @@
 #
 # New v1.5 runtimes measured on 2026-12-02 (merged unit+integration):
 # aggregate 81.8%, sheet 68.7%, tree 93.9%; floors round down minus one.
-# batch is a constant-only ticket-05 skeleton, with no executable statements.
-# Its explicit zero floor must be raised when the implementation lands.
+# batch 100% (unit plus the batch lifecycle integration test).
 #
 # Format: <source prefix>=<minimum percent>
 app/admin/internal/service/aggregate/=80
 app/admin/internal/service/audit/=74
 app/admin/internal/service/auth/=78
 app/admin/internal/service/authz/=90
-app/admin/internal/service/batch/=0
+app/admin/internal/service/batch/=99
 app/admin/internal/service/config/=66
 app/admin/internal/service/container/=95
 app/admin/internal/service/dberr/=99

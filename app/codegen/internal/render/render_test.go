@@ -525,6 +525,7 @@ func sheetSpec(t *testing.T) (spec.Spec, schema.Table) {
 	derived.DataScope = "dept"
 	derived.Import = true
 	derived.Export = true
+	derived.BatchField = "status"
 	fields := make([]spec.Field, 0, len(derived.Fields)+1)
 	for _, field := range derived.Fields {
 		switch field.Column {

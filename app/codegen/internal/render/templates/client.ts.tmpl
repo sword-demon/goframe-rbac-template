@@ -58,4 +58,12 @@ export const {{.ClientName}} = {
     return http.get<never, Blob>('{{.Route}}/export', { params, responseType: 'blob' })
   },
 {{- end}}
+{{- if .HasBatch}}
+  batchDelete(ids: number[]) {
+    return http.post<never, { affected: number }>('{{.Route}}/batch-delete', { ids })
+  },
+  batchUpdate(ids: number[], {{.BatchField.JSONName}}: {{.BatchField.TSType}}) {
+    return http.post<never, { affected: number }>('{{.Route}}/batch-update', { ids, {{.BatchField.JSONName}} })
+  },
+{{- end}}
 }

@@ -136,3 +136,24 @@ type ExportReq struct {
 
 type ExportRes struct{}
 {{- end}}
+{{- if .HasBatch}}
+
+type BatchDeleteReq struct {
+	g.Meta `path:"{{.Route}}/batch-delete" method:"post" tags:"{{.GoName}}" summary:"批量删除{{.MenuName}}"`
+	Ids    []int64 `json:"ids" v:"required" dc:"要删除的记录"`
+}
+
+type BatchDeleteRes struct {
+	Affected int `json:"affected"`
+}
+
+type BatchUpdateReq struct {
+	g.Meta `path:"{{.Route}}/batch-update" method:"post" tags:"{{.GoName}}" summary:"批量更新{{.MenuName}}"`
+	Ids    []int64 `json:"ids" v:"required" dc:"要更新的记录"`
+	{{.BatchField.GoName}} {{.BatchField.GoType}} `json:"{{.BatchField.JSONName}}" dc:"{{.BatchField.Label}}"`
+}
+
+type BatchUpdateRes struct {
+	Affected int `json:"affected"`
+}
+{{- end}}
