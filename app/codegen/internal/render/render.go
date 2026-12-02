@@ -141,9 +141,6 @@ func FilesWithOverrides(s spec.Spec, table schema.Table, children map[string]sch
 // it. Each ticket removes its own entry.
 func ensureCapabilitiesRendered(s spec.Spec) error {
 	var pending []string
-	if s.Tree != nil {
-		pending = append(pending, "tree")
-	}
 	if s.BatchField != "" {
 		pending = append(pending, "batchField")
 	}
@@ -212,6 +209,27 @@ type Model struct {
 	// spec order, each with its own service file and view tab.
 	Details    []DetailModel
 	HasDetails bool
+	// Tree renders the tree module: nested read, ancestor-cycle checks, delete
+	// guard, and a tree-select parent field taken from tree.parentColumn.
+	Tree *TreeModel
+}
+
+// TreeModel is the tree capability of a module. The parent column itself is
+// added to the field list as a form-only tree select, so the templates read it
+// like any other field.
+type TreeModel struct {
+	ParentColumn    string
+	ParentGoName    string
+	ParentJSONName  string
+	ParentGoType    string
+	ParentTSType    string
+	ParentZeroValue string
+	ParentLabel     string
+	// ParentNullable reports a NULL root: inputs use a pointer and a root is
+	// written as NULL rather than 0.
+	ParentNullable bool
+	// NameJSON is the display field the parent tree select labels nodes with.
+	NameJSON string
 }
 
 // DetailModel is one child table of an aggregate module.
@@ -299,6 +317,7 @@ type FieldModel struct {
 	Mask           string
 	MaskFunc       string
 	IsDept         bool
+	IsTreeParent   bool
 	Between        bool
 	StartName      string
 	EndName        string
@@ -353,12 +372,6 @@ func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Tabl
 			return Model{}, err
 		}
 		model.Fields = append(model.Fields, item)
-		if item.List {
-			model.ListFields = append(model.ListFields, item)
-		}
-		if item.Form {
-			model.FormFields = append(model.FormFields, item)
-		}
 		if item.Query != "" {
 			model.QueryFields = append(model.QueryFields, item)
 		}
@@ -386,9 +399,55 @@ func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Tabl
 	if model.ScopeFix && model.DeptGoName == "" {
 		return Model{}, fmt.Errorf("dataScope: dept 的 version: 2 模块需要 dept 表单字段")
 	}
+	if s.Tree != nil && s.Tree.ParentColumn != "" {
+		treeModel, err := buildTreeModel(s, table)
+		if err != nil {
+			return Model{}, err
+		}
+		// The parent column is a form-only tree select: declared or not, it is
+		// hidden from the list and edited through a tree picker.
+		declared := false
+		for i := range model.Fields {
+			if model.Fields[i].Column != treeModel.ParentColumn {
+				continue
+			}
+			model.Fields[i].List = false
+			model.Fields[i].Form = true
+			model.Fields[i].IsTreeParent = true
+			declared = true
+			break
+		}
+		if !declared {
+			model.Fields = append(model.Fields, FieldModel{
+				Column:       treeModel.ParentColumn,
+				GoName:       treeModel.ParentGoName,
+				JSONName:     treeModel.ParentJSONName,
+				GoType:       treeModel.ParentGoType,
+				TSType:       treeModel.ParentTSType,
+				Control:      "tree",
+				Label:        treeModel.ParentLabel,
+				Form:         true,
+				ZeroValue:    treeModel.ParentZeroValue,
+				IsTreeParent: true,
+			})
+		}
+		model.Tree = treeModel
+	}
 	for _, item := range model.Fields {
+		if item.List {
+			model.ListFields = append(model.ListFields, item)
+		}
+		if item.Form {
+			model.FormFields = append(model.FormFields, item)
+		}
 		if item.List || item.Form {
 			model.ItemFields = append(model.ItemFields, item)
+		}
+	}
+	if model.Tree != nil {
+		model.Tree.NameJSON = "id"
+		if len(model.ListFields) > 0 {
+			model.Tree.NameJSON = model.ListFields[0].JSONName
 		}
 	}
 	for _, detail := range s.Details {
@@ -421,6 +480,42 @@ func buildModel(s spec.Spec, table schema.Table, children map[string]schema.Tabl
 		model.Details[i].Imports = detailImports(importPrefix, model.Details[i])
 	}
 	return model, nil
+}
+
+// buildTreeModel resolves the parent column of a tree module. A nullable column
+// makes NULL the root value; otherwise the root value is 0.
+func buildTreeModel(s spec.Spec, table schema.Table) (*TreeModel, error) {
+	column, ok := table.Column(s.Tree.ParentColumn)
+	if !ok {
+		return nil, fmt.Errorf("tree.parentColumn %s 不在表 %s 中", s.Tree.ParentColumn, table.Name)
+	}
+	result := &TreeModel{
+		ParentColumn:   column.Name,
+		ParentGoName:   spec.GoName(column.Name),
+		ParentJSONName: spec.JSONName(column.Name),
+		ParentLabel:    column.Comment,
+	}
+	if result.ParentLabel == "" {
+		result.ParentLabel = "上级"
+	}
+	switch schema.KindOf(column.DBType) {
+	case schema.KindInt:
+		result.ParentGoType = "int"
+	case schema.KindInt64:
+		result.ParentGoType = "int64"
+	default:
+		return nil, fmt.Errorf("tree.parentColumn %s 必须是整数列", column.Name)
+	}
+	if column.Nullable {
+		result.ParentNullable = true
+		result.ParentGoType = "*" + result.ParentGoType
+		result.ParentTSType = "number | null"
+		result.ParentZeroValue = "null"
+		return result, nil
+	}
+	result.ParentTSType = "number"
+	result.ParentZeroValue = "0"
+	return result, nil
 }
 
 // buildDetail joins a child table with its spec fields. The foreign key is

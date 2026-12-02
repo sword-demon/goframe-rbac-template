@@ -59,6 +59,23 @@ func (c *{{.GoName}}Controller) List(ctx context.Context, req *v1.ListReq) (*v1.
 	}
 	return &v1.ListRes{Total: total, List: items}, nil
 }
+{{- if .Tree}}
+
+func (c *{{.GoName}}Controller) Tree(ctx context.Context, _ *v1.TreeReq) (*v1.TreeRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:list"); err != nil {
+		return nil, err
+	}
+	list, err := c.service.Tree(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]v1.Item, 0, len(list))
+	for _, item := range list {
+		items = append(items, to{{.GoName}}Item(item))
+	}
+	return &v1.TreeRes{List: items}, nil
+}
+{{- end}}
 
 func (c *{{.GoName}}Controller) Create(ctx context.Context, req *v1.CreateReq) (*v1.CreateRes, error) {
 	if err := authz.Require(ctx, "{{.Module}}:create"); err != nil {
@@ -107,6 +124,27 @@ func (c *{{.GoName}}Controller) Delete(ctx context.Context, req *v1.DeleteReq) (
 }
 
 func to{{.GoName}}Item(item svc.View) v1.Item {
+{{- if .Tree}}
+	result := v1.Item{
+		Id: item.Id,
+{{- range .ItemFields}}
+		{{.GoName}}: item.{{.GoName}},
+{{- end}}
+{{- range .Details}}
+		{{.GoName}}: to{{.GoName}}Items(item.{{.GoName}}),
+{{- end}}
+{{- if .HasCreatedAt}}
+		CreatedAt: item.CreatedAt,
+{{- end}}
+	}
+	if len(item.Children) > 0 {
+		result.Children = make([]v1.Item, 0, len(item.Children))
+		for _, child := range item.Children {
+			result.Children = append(result.Children, to{{.GoName}}Item(child))
+		}
+	}
+	return result
+{{- else}}
 	return v1.Item{
 		Id: item.Id,
 {{- range .ItemFields}}
@@ -119,6 +157,7 @@ func to{{.GoName}}Item(item svc.View) v1.Item {
 		CreatedAt: item.CreatedAt,
 {{- end}}
 	}
+{{- end}}
 }
 {{- range .Details}}
 

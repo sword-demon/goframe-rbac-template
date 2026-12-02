@@ -1,0 +1,6 @@
+app/admin/api/category/v1/category.go	scaffold-once
+app/admin/internal/controller/generated/category.go	scaffold-once
+app/admin/internal/service/category/category.go	scaffold-once
+app/admin/internal/boot/generated_category.go	generated-owned
+web/src/api/generated/category.ts	generated-owned
+web/src/views/system/category/index.vue	scaffold-once

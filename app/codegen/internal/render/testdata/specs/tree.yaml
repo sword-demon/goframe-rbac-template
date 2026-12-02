@@ -1,0 +1,41 @@
+version: 2
+module: category
+table: sys_category
+route: /categorys
+menu:
+    name: 分类
+    parent: menu:system
+    icon: Grid
+permissions:
+    - category:list
+    - category:create
+    - category:update
+    - category:delete
+audit: true
+fields:
+    - column: name
+      label: 名称
+      control: input
+      required: true
+      maxLength: 64
+      list: true
+      form: true
+      query: like
+    - column: parent_id
+      label: 上级
+      control: number
+      list: true
+      form: true
+    - column: sort
+      label: 排序
+      control: number
+      list: true
+      form: true
+    - column: status
+      label: 状态
+      control: switch
+      list: true
+      form: true
+      query: eq
+tree:
+    parentColumn: parent_id

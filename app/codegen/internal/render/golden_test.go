@@ -40,6 +40,11 @@ func TestFilesForAggregateGolden(t *testing.T) {
 	checkGolden(t, "aggregate", s, table, children)
 }
 
+func TestFilesForTreeGolden(t *testing.T) {
+	s, table := treeSpec(t)
+	checkGolden(t, "tree", s, table, nil)
+}
+
 func checkGolden(t *testing.T, fixture string, s spec.Spec, table schema.Table, children map[string]schema.Table) {
 	t.Helper()
 	files, err := Files(s, table, children, importPrefix)

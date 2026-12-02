@@ -11,7 +11,7 @@ import (
 	"strings"
 {{- end}}
 
-{{if .HasDetails}}
+{{if or .HasDetails (and .Tree .Tree.ParentNullable)}}
 	"github.com/gogf/gf/v2/database/gdb"
 {{- end}}
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -35,6 +35,9 @@ import (
 {{- if .DataScope}}
 	"{{.ImportPrefix}}/app/admin/internal/service/scope"
 {{- end}}
+{{- if .Tree}}
+	"{{.ImportPrefix}}/app/admin/internal/service/tree"
+{{- end}}
 {{- if .ScopeFix}}
 	"{{.ImportPrefix}}/app/admin/internal/service/reqctx"
 {{- end}}
@@ -47,6 +50,9 @@ type View struct {
 {{- end}}
 {{- range .Details}}
 	{{.GoName}} []{{.ViewType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- if .Tree}}
+	Children []View `json:"children,omitempty"`
 {{- end}}
 {{- if .HasCreatedAt}}
 	CreatedAt string `json:"createdAt"`
@@ -166,6 +172,59 @@ func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error
 {{- end}}
 	return total, views, nil
 }
+{{- if .Tree}}
+
+// Tree reads every row the actor may see, filters it by data scope, then
+// assembles the nested result. A node whose parent was filtered out becomes a
+// root instead of disappearing.
+func (s *Service) Tree(ctx context.Context) ([]View, error) {
+	model := dao.{{.TableGoName}}.Ctx(ctx)
+{{- if .DataScope}}
+	if container.Scope != nil {
+		scoped, err := container.Scope.Apply(ctx, model, scope.Resource("{{.Module}}"))
+		if err != nil {
+			return nil, err
+		}
+		model = scoped
+	}
+{{- end}}
+	var rows []entity.{{.TableGoName}}
+	if err := model.
+{{- if .SortColumn}}
+		OrderAsc(dao.{{.TableGoName}}.Columns().Sort).
+{{- end}}
+		OrderAsc(dao.{{.TableGoName}}.Columns().Id).
+		Scan(&rows); err != nil {
+		return nil, err
+	}
+{{- if .MasterHasMasked}}
+	unmask := canUnmask(ctx)
+{{- end}}
+	views := make([]View, 0, len(rows))
+	for _, row := range rows {
+		views = append(views, toView(row{{if .MasterHasMasked}}, unmask{{end}}))
+	}
+{{- if .MasterHasMasked}}
+	if unmask && len(views) > 0 {
+		s.recordSensitiveView(ctx, "tree", len(views))
+	}
+{{- end}}
+	return tree.Build(views,
+		func(view View) int64 { return view.Id },
+		func(view View) int64 {
+{{- if .Tree.ParentNullable}}
+			if view.{{.Tree.ParentGoName}} == nil {
+				return 0
+			}
+			return int64(*view.{{.Tree.ParentGoName}})
+{{- else}}
+			return int64(view.{{.Tree.ParentGoName}})
+{{- end}}
+		},
+		func(view *View, children []View) { view.Children = children },
+	), nil
+}
+{{- end}}
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) {
 {{- range .FormFields}}
@@ -182,6 +241,20 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 {{- end}}
 {{- if .StatusField}}
 	if err := refdata.ValidateStatus(input.Status); err != nil {
+		return 0, err
+	}
+{{- end}}
+{{- if .Tree}}
+{{- if .Tree.ParentNullable}}
+	var parentID int64
+	if input.{{.Tree.ParentGoName}} != nil {
+		parentID = int64(*input.{{.Tree.ParentGoName}})
+	}
+{{- else}}
+	parentID := int64(input.{{.Tree.ParentGoName}})
+{{- end}}
+	if err := tree.CheckParent(ctx, dao.{{.TableGoName}}.Ctx(ctx),
+		dao.{{.TableGoName}}.Columns().Id, dao.{{.TableGoName}}.Columns().{{.Tree.ParentGoName}}, 0, parentID); err != nil {
 		return 0, err
 	}
 {{- end}}
@@ -206,7 +279,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 	err := dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 		created, err := dao.{{.TableGoName}}.Ctx(ctx).Data(do.{{.TableGoName}}{
 {{- range .FormFields}}
+{{- if .IsTreeParent}}
+			{{.GoName}}: {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}},
+{{- else}}
 			{{.GoName}}: input.{{.GoName}},
+{{- end}}
 {{- end}}
 {{- if .ScopeFix}}
 {{- if .HasCreatedBy}}
@@ -243,7 +320,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) 
 {{- else}}
 	id, err := dao.{{.TableGoName}}.Ctx(ctx).Data(do.{{.TableGoName}}{
 {{- range .FormFields}}
+{{- if .IsTreeParent}}
+		{{.GoName}}: {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}},
+{{- else}}
 		{{.GoName}}: input.{{.GoName}},
+{{- end}}
 {{- end}}
 {{- if .ScopeFix}}
 {{- if .HasCreatedBy}}
@@ -287,13 +368,29 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error
 		return err
 	}
 {{- end}}
+{{- if .Tree}}
+{{- if .Tree.ParentNullable}}
+	var parentID int64
+	if input.{{.Tree.ParentGoName}} != nil {
+		parentID = int64(*input.{{.Tree.ParentGoName}})
+	}
+{{- else}}
+	parentID := int64(input.{{.Tree.ParentGoName}})
+{{- end}}
+	if err := tree.CheckParent(ctx, dao.{{.TableGoName}}.Ctx(ctx),
+		dao.{{.TableGoName}}.Columns().Id, dao.{{.TableGoName}}.Columns().{{.Tree.ParentGoName}}, id, parentID); err != nil {
+		return err
+	}
+{{- end}}
 {{- if .HasDetails}}
 	return dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 {{- end}}
 	data := do.{{.TableGoName}}{}
 {{- range .FormFields}}
 {{- if not (and $.ScopeFix .IsDept)}}
-{{- if .IsMasked}}
+{{- if .IsTreeParent}}
+	data.{{.GoName}} = {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}}
+{{- else if .IsMasked}}
 	// A masked field arrives empty when the caller cannot see the plaintext;
 	// leaving it unset preserves the stored value.
 	if input.{{.GoName}} != "" {
@@ -342,6 +439,15 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if _, err := s.ensureExists(ctx, id); err != nil {
 		return err
 	}
+{{- if .Tree}}
+	hasChildren, err := tree.HasChildren(ctx, dao.{{.TableGoName}}.Ctx(ctx), dao.{{.TableGoName}}.Columns().{{.Tree.ParentGoName}}, id)
+	if err != nil {
+		return err
+	}
+	if hasChildren {
+		return gerror.NewCode(consts.CodeTreeHasChildren, "存在子节点，不能删除")
+	}
+{{- end}}
 {{- if .HasDetails}}
 	return dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 		if err := aggregate.DeleteChildren(ctx, id, []aggregate.Child{
@@ -364,7 +470,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		return nil
 	})
 {{- else}}
-	_, err := dao.{{.TableGoName}}.Ctx(ctx).
+	_, err {{if .Tree}}= {{else}}:= {{end}}dao.{{.TableGoName}}.Ctx(ctx).
 		Where(dao.{{.TableGoName}}.Columns().Id, id).
 		Delete()
 	if err != nil {
@@ -391,6 +497,18 @@ func (s *Service) ensureExists(ctx context.Context, id int64) (*entity.{{.TableG
 	}
 	return &row, nil
 }
+
+{{- if and .Tree .Tree.ParentNullable}}
+
+// parentValue writes a NULL root explicitly: the ORM drops a nil DO field, so a
+// cleared parent would otherwise keep the previous one on update.
+func parentValue(value {{.Tree.ParentGoType}}) any {
+	if value == nil {
+		return gdb.Raw("NULL")
+	}
+	return *value
+}
+{{- end}}
 
 {{if .MasterHasMasked}}
 func canUnmask(ctx context.Context) bool {

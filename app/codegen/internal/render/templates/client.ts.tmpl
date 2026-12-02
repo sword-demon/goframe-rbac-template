@@ -9,6 +9,9 @@ export interface {{.GoName}}Item {
 {{- range .Details}}
   {{.JSONName}}: {{.GoName}}Item[]
 {{- end}}
+{{- if .Tree}}
+  children?: {{.GoName}}Item[]
+{{- end}}
 {{- if .HasCreatedAt}}
   createdAt?: string
 {{- end}}
@@ -26,6 +29,11 @@ export const {{.ClientName}} = {
   list(params: Record<string, unknown>) {
     return http.get<never, PageResult<{{.GoName}}Item>>('{{.Route}}', { params })
   },
+{{- if .Tree}}
+  tree() {
+    return http.get<never, { list: {{.GoName}}Item[] }>('{{.Route}}/tree')
+  },
+{{- end}}
   create(data: Record<string, unknown>) {
     return http.post<never, { id: number }>('{{.Route}}', data)
   },

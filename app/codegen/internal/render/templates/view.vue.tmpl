@@ -35,7 +35,7 @@
         <el-button v-permission="'{{.Module}}:create'" type="primary" @click="openCreate">新增{{.MenuName}}</el-button>
       </div>
 
-      <el-table v-loading="loading" :data="rows" stripe>
+      <el-table v-loading="loading" :data="rows" stripe{{if .Tree}} row-key="id" :tree-props="{ children: 'children' }" default-expand-all{{end}}>
 {{- range .ListFields}}
 {{- if eq .Control "switch"}}
         <el-table-column label="{{.Label}}" width="100">
@@ -67,6 +67,8 @@
         </el-table-column>
       </el-table>
 
+{{- if not .Tree}}
+
       <el-pagination
         v-model:current-page="page"
         v-model:page-size="pageSize"
@@ -77,13 +79,16 @@
         @current-change="load"
         @size-change="load"
       />
+{{- end}}
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? `编辑{{.MenuName}}` : `新增{{.MenuName}}`" width="{{if .HasDetails}}900px{{else}}520px{{end}}">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
 {{- range .FormFields}}
         <el-form-item label="{{.Label}}" prop="{{.JSONName}}">
-{{- if eq .Control "textarea"}}
+{{- if .IsTreeParent}}
+          <el-tree-select v-model="form.{{.JSONName}}" :data="parentOptions" check-strictly :render-after-expand="false" placeholder="{{.Label}}" />
+{{- else if eq .Control "textarea"}}
           <el-input v-model="form.{{.JSONName}}" type="textarea" :rows="3" />
 {{- else if eq .Control "number"}}
           <el-input-number v-model="form.{{.JSONName}}" :min="0" />
@@ -165,7 +170,7 @@
 </template>
 
 <script setup lang="ts">
-import { {{if .HasDept}}computed, {{end}}onMounted, reactive, ref } from 'vue'
+import { {{if or .HasDept .Tree}}computed, {{end}}onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 {{- if .HasDict}}
@@ -235,6 +240,31 @@ async function loadDepts() {
     ElMessage.error(error instanceof Error ? error.message : '部门加载失败')
   }
 }
+{{- end}}
+
+{{- if .Tree}}
+
+interface TreeOption {
+  value: number | null
+  label: string
+  children?: TreeOption[]
+}
+
+// The edited node and its subtree are left out, so a node cannot be picked as
+// its own ancestor; the API rejects anything this misses.
+function toTreeOptions(items: {{.GoName}}Item[]): TreeOption[] {
+  return items
+    .filter((item) => item.id !== editingId.value)
+    .map((item) => ({
+      value: item.id,
+      label: String(item.{{.Tree.NameJSON}}),
+      children: item.children ? toTreeOptions(item.children) : undefined,
+    }))
+}
+
+const parentOptions = computed<TreeOption[]>(() => [
+  { value: {{.Tree.ParentZeroValue}}, label: '顶级', children: toTreeOptions(rows.value) },
+])
 {{- end}}
 
 {{- if .HasDict}}
@@ -313,17 +343,14 @@ const rules: FormRules = {
 {{- end}}
 }
 
-{{- if .HasDept}}
+{{- if or .HasDept .HasDict .Tree}}
 onMounted(async () => {
 {{- if .HasDict}}
   await loadDictionaries()
 {{- end}}
+{{- if .HasDept}}
   await loadDepts()
-  await load()
-})
-{{- else if .HasDict}}
-onMounted(async () => {
-  await loadDictionaries()
+{{- end}}
   await load()
 })
 {{- else}}
@@ -333,9 +360,14 @@ onMounted(load)
 async function load() {
   loading.value = true
   try {
+{{- if .Tree}}
+    const data = await {{.ClientName}}.tree()
+    rows.value = data.list
+{{- else}}
     const data = await {{.ClientName}}.list({ ...filters, page: page.value, pageSize: pageSize.value })
     rows.value = data.list
     total.value = data.total
+{{- end}}
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '加载失败')
   } finally {

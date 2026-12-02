@@ -220,6 +220,138 @@ func aggregateSpec(t *testing.T) (spec.Spec, schema.Table, map[string]schema.Tab
 	}
 }
 
+// treeSpec builds a version-2 tree module from a category table with a
+// parent_id column, sort and soft delete.
+func treeSpec(t *testing.T) (spec.Spec, schema.Table) {
+	t.Helper()
+	table := schema.Table{
+		Name:    "sys_category",
+		Comment: "分类",
+		Columns: []schema.Column{
+			{Name: "id", DBType: "bigint", Primary: true, AutoIncrement: true},
+			{Name: "name", DBType: "varchar", Length: 64, Comment: "名称"},
+			{Name: "parent_id", DBType: "bigint", Comment: "上级", HasDefault: true, Default: "0"},
+			{Name: "sort", DBType: "int", Comment: "排序", HasDefault: true, Default: "0"},
+			{Name: "status", DBType: "tinyint", Comment: "状态", HasDefault: true, Default: "1"},
+			{Name: "created_at", DBType: "datetime"},
+			{Name: "updated_at", DBType: "datetime"},
+			{Name: "deleted_at", DBType: "bigint"},
+		},
+	}
+	derived, problems := spec.Derive(table, "category")
+	if spec.HasErrors(problems) {
+		t.Fatalf("derive: %+v", problems)
+	}
+	derived.Version = 2
+	derived.Audit = true
+	derived.Tree = &spec.Tree{ParentColumn: "parent_id"}
+	return derived, table
+}
+
+func TestFilesForTree(t *testing.T) {
+	s, table := treeSpec(t)
+	files, err := Files(s, table, nil, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+
+	service := byPath["app/admin/internal/service/category/category.go"].Content
+	assertContains(t, service, `"example.com/project/app/admin/internal/service/tree"`)
+	assertContains(t, service, `func (s *Service) Tree(ctx context.Context) ([]View, error)`)
+	assertContains(t, service, `return tree.Build(views,`)
+	assertContains(t, service, "[]View `json:\"children,omitempty\"`")
+	assertContains(t, service, `tree.CheckParent(ctx, dao.SysCategory.Ctx(ctx),`)
+	assertContains(t, service, `tree.HasChildren(ctx, dao.SysCategory.Ctx(ctx),`)
+	assertContains(t, service, `consts.CodeTreeHasChildren`)
+	// The parent is a form-only field: hidden from the list, trimmed never.
+	assertAbsent(t, service, `strings.TrimSpace(input.ParentId)`)
+
+	api := byPath["app/admin/api/category/v1/category.go"].Content
+	assertContains(t, api, `path:"/categorys/tree" method:"get"`)
+	assertContains(t, api, "[]Item `json:\"children,omitempty\"`")
+	assertContains(t, api, `json:"parentId"`)
+
+	controller := byPath["app/admin/internal/controller/generated/category.go"].Content
+	assertContains(t, controller, `func (c *CategoryController) Tree(`)
+	assertContains(t, controller, `result.Children = append(result.Children, toCategoryItem(child))`)
+
+	view := byPath["web/src/views/system/category/index.vue"].Content
+	assertContains(t, view, `<el-table v-loading="loading" :data="rows" stripe row-key="id" :tree-props="{ children: 'children' }" default-expand-all>`)
+	assertContains(t, view, `<el-tree-select v-model="form.parentId"`)
+	assertContains(t, view, `const data = await categoryApi.tree()`)
+	assertContains(t, view, `value: 0, label: '顶级'`)
+	assertContains(t, view, `item.id !== editingId.value`)
+	assertAbsent(t, view, `<el-pagination`)
+
+	client := byPath["web/src/api/generated/category.ts"].Content
+	assertContains(t, client, `children?: CategoryItem[]`)
+	assertContains(t, client, `tree() {`)
+	assertContains(t, client, `'/categorys/tree'`)
+}
+
+func TestFilesForNullableTreeParent(t *testing.T) {
+	s, table := treeSpec(t)
+	for i := range table.Columns {
+		if table.Columns[i].Name == "parent_id" {
+			table.Columns[i].Nullable = true
+			table.Columns[i].HasDefault = false
+		}
+	}
+	// The parent is synthesized from the column; drop the derived field so the
+	// pointer type is built from the nullable column.
+	fields := make([]spec.Field, 0, len(s.Fields))
+	for _, field := range s.Fields {
+		if field.Column != "parent_id" {
+			fields = append(fields, field)
+		}
+	}
+	s.Fields = fields
+	files, err := Files(s, table, nil, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+	service := byPath["app/admin/internal/service/category/category.go"].Content
+	assertContains(t, service, `ParentId *int64`)
+	assertContains(t, service, `func parentValue(value *int64) any`)
+	assertContains(t, service, `return gdb.Raw("NULL")`)
+	assertContains(t, service, `if view.ParentId == nil {`)
+	api := byPath["app/admin/api/category/v1/category.go"].Content
+	assertContains(t, api, `ParentId *int64`)
+	view := byPath["web/src/views/system/category/index.vue"].Content
+	assertContains(t, view, `parentId: number | null`)
+	assertContains(t, view, `value: null, label: '顶级'`)
+}
+
+func TestFilesForDataScopedTree(t *testing.T) {
+	s, table := treeSpec(t)
+	table.Columns = append(table.Columns, schema.Column{
+		Name: "dept_id", DBType: "bigint", Comment: "部门", HasDefault: true, Default: "0",
+	})
+	s.Fields = append(s.Fields, spec.Field{Column: "dept_id", Label: "部门", Control: "dept", Form: true})
+	s.DataScope = "dept"
+
+	files, err := Files(s, table, nil, "example.com/project")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	byPath := make(map[string]File, len(files))
+	for _, file := range files {
+		byPath[file.Path] = file
+	}
+	service := string(byPath["app/admin/internal/service/category/category.go"].Content)
+	treeMethod := service[strings.Index(service, "func (s *Service) Tree"):strings.Index(service, "func (s *Service) Create")]
+	assertContains(t, []byte(treeMethod), `container.Scope.Apply(ctx, model, scope.Resource("category"))`)
+	assertContains(t, []byte(treeMethod), "return tree.Build(views,")
+}
+
 func TestFilesForAggregate(t *testing.T) {
 	s, table, children := aggregateSpec(t)
 	files, err := Files(s, table, children, "example.com/project")
