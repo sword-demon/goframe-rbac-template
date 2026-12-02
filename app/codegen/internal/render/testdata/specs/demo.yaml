@@ -1,0 +1,39 @@
+version: 1
+module: demo
+table: sys_demo
+route: /demos
+menu:
+    name: 示例
+    parent: menu:system
+    icon: Grid
+permissions:
+    - demo:list
+    - demo:create
+    - demo:update
+    - demo:delete
+fields:
+    - column: name
+      label: 名称
+      control: input
+      required: true
+      maxLength: 64
+      list: true
+      form: true
+      query: like
+    - column: status
+      label: 状态
+      control: switch
+      list: true
+      form: true
+      query: eq
+    - column: sort
+      label: 排序
+      control: number
+      list: true
+      form: true
+    - column: remark
+      label: 备注
+      control: textarea
+      maxLength: 255
+      list: true
+      form: true

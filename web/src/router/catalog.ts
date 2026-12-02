@@ -20,6 +20,24 @@ const components: Record<string, RouteComponent> = {
   'system/job/index': () => import('../views/system/JobList.vue'),
 }
 
+// Generated modules follow the `system/<module>/index.vue` convention and
+// register themselves by dropping a view into the tree; no central map edit.
+// The glob is deliberately narrow so hand-written views (login, profile,
+// errors, dialogs) stay outside the installable allow-list. The static map
+// above stays first so existing catalog entries keep winning.
+const generatedViews = import.meta.glob(
+  '../views/system/*/index.vue'
+) as Record<string, RouteComponent>
+
+function componentKeyForViewPath(path: string): string {
+  return path.replace(/^\.\.\/views\//, '').replace(/\.vue$/, '')
+}
+
+const generatedComponents: Record<string, RouteComponent> = {}
+for (const [path, component] of Object.entries(generatedViews)) {
+  generatedComponents[componentKeyForViewPath(path)] = component
+}
+
 const catalog: CatalogEntry[] = [
   {
     path: '/system/user',
@@ -94,8 +112,20 @@ export function catalogEntryForPath(path: string): CatalogEntry | undefined {
   return byPath.get(normalizeRoutePath(path))
 }
 
+// generatedComponentForPath recognizes a generated module's menu path before
+// its menu is installed. Generated modules use `system/<module>/index.vue`, so
+// `/system/<module>` maps to that view. The static catalog stays first.
+export function generatedComponentForPath(path: string): string | undefined {
+  const normalized = normalizeRoutePath(path)
+  if (!normalized.startsWith('/system/')) {
+    return undefined
+  }
+  const component = `${normalized.slice(1)}/index`
+  return generatedComponents[component] ? component : undefined
+}
+
 export function componentForMenu(
   component: string
 ): RouteComponent | undefined {
-  return components[component]
+  return components[component] ?? generatedComponents[component]
 }

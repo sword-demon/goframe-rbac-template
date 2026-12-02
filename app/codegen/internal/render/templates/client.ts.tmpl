@@ -1,0 +1,61 @@
+import http from '../http'
+import type { PageResult } from '../types'
+
+export interface {{.GoName}}Item {
+  id: number
+{{- range .ItemFields}}
+  {{.JSONName}}: {{.TSType}}
+{{- end}}
+{{- range .Details}}
+  {{.JSONName}}: {{.GoName}}Item[]
+{{- end}}
+{{- if .Tree}}
+  children?: {{.GoName}}Item[]
+{{- end}}
+{{- if .HasCreatedAt}}
+  createdAt?: string
+{{- end}}
+}
+{{range .Details}}
+// {{.GoName}}Item is one {{.GoName}} row of its master.
+export interface {{.GoName}}Item {
+  id: number
+{{- range .Fields}}
+  {{.JSONName}}: {{.TSType}}
+{{- end}}
+}
+{{end}}
+export const {{.ClientName}} = {
+  list(params: Record<string, unknown>) {
+    return http.get<never, PageResult<{{.GoName}}Item>>('{{.Route}}', { params })
+  },
+{{- if .Tree}}
+  tree() {
+    return http.get<never, { list: {{.GoName}}Item[] }>('{{.Route}}/tree')
+  },
+{{- end}}
+  create(data: Record<string, unknown>) {
+    return http.post<never, { id: number }>('{{.Route}}', data)
+  },
+  update(id: number, data: Record<string, unknown>) {
+    return http.put<never, Record<string, never>>(`{{.Route}}/${id}`, data)
+  },
+  remove(id: number) {
+    return http.delete<never, Record<string, never>>(`{{.Route}}/${id}`)
+  },
+{{- if .HasImport}}
+  importTemplate() {
+    return http.get<never, Blob>('{{.Route}}/import-template', { responseType: 'blob' })
+  },
+  import(file: File) {
+    const data = new FormData()
+    data.append('file', file)
+    return http.post<never, { imported: number }>('{{.Route}}/import', data)
+  },
+{{- end}}
+{{- if .HasExport}}
+  exportData(params: Record<string, unknown>) {
+    return http.get<never, Blob>('{{.Route}}/export', { params, responseType: 'blob' })
+  },
+{{- end}}
+}

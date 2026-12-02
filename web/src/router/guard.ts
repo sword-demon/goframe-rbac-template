@@ -1,6 +1,6 @@
 import type { NavigationGuardReturn, RouteLocationNormalized } from 'vue-router'
 import type { MenuNode, UserInfo } from '../api/types'
-import { catalogEntryForPath } from './catalog'
+import { catalogEntryForPath, generatedComponentForPath } from './catalog'
 
 export interface GuardAuth {
   user: UserInfo | null
@@ -47,7 +47,10 @@ export function createAuthGuard(
         replace: true,
       }
     }
-    if (to.name === 'not-found' && catalogEntryForPath(to.path)) {
+    if (
+      to.name === 'not-found' &&
+      (catalogEntryForPath(to.path) || generatedComponentForPath(to.path))
+    ) {
       return { path: '/403' }
     }
     return true

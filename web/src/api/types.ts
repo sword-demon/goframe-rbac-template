@@ -235,3 +235,23 @@ export interface AuditItem {
   detail: string
   createdAt: string
 }
+
+export interface PageResult<T> {
+  total: number
+  list: T[]
+}
+
+/** One rejected row of a failed import. */
+export interface ImportRowError {
+  /** The row number in the uploaded sheet; the header is row 1. */
+  row: number
+  /** The column label the problem belongs to. */
+  column: string
+  message: string
+}
+
+/** The body of a failed import: the reported rows and the total count. */
+export interface ImportErrorData {
+  errors: ImportRowError[]
+  totalErrors: number
+}

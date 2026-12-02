@@ -231,6 +231,44 @@ def main() -> int:
     if not re.search(r'authz_minimum="\$\{3:-70\}"', coverage_gate):
         fail("hack/check-coverage.sh must default the internal/service/authz minimum to 70")
 
+    # --- codegen acceptance matrix -----------------------------------------
+    # The generator reads a live schema and renders code, so its suite has to
+    # run on both dialects and prove the output still builds. A job that only
+    # ran the golden test in memory would miss a template that emits
+    # uncompilable Go or a Vue file the frontend rejects.
+    codegen = job_block(workflow, "codegen")
+    codegen_legs = matrix_values(codegen)
+    for dialect in DIALECTS:
+        if dialect not in codegen_legs:
+            fail(f"ci.yml codegen job must have a {dialect} matrix leg, saw {codegen_legs or 'none'}")
+    if "TEST_DATABASE_DSN: ${{ matrix.database_dsn }}" not in codegen:
+        fail("ci.yml codegen job must inject TEST_DATABASE_DSN from the matrix leg")
+    if "bash hack/test-codegen.sh ${{ matrix.dialect }} --verify" not in codegen:
+        fail("ci.yml codegen job must run hack/test-codegen.sh with --verify on every leg")
+    if "npm ci" not in codegen:
+        fail("ci.yml codegen job must install web/node_modules so the generated Vue can be typechecked")
+    if re.search(r"^\s+if:\s", codegen, re.MULTILINE):
+        fail("ci.yml codegen legs must not be conditionally skipped; both dialects always run")
+
+    schemes = {"mysql": "mysql:", "postgres": "pgsql:"}
+    for dialect, scheme in schemes.items():
+        dsn = dsn_for(codegen, dialect)
+        if not dsn:
+            fail(f"ci.yml codegen {dialect} leg must inject a database_dsn")
+        elif not dsn.startswith(scheme):
+            fail(f"ci.yml codegen {dialect} leg must inject a {scheme} DSN, got {dsn!r}")
+
+    codegen_script = strip_comments(read(ROOT / "hack/test-codegen.sh"))
+    for needle, description in (
+        ("go test -tags integration ./app/codegen/integration", "run the introspection + golden suite"),
+        ("go run ./app/codegen init", "drive init through the real CLI"),
+        ("go run ./app/codegen generate", "drive generate through the real CLI"),
+        ("go build ./...", "compile the generated Go"),
+        ("npm run typecheck", "typecheck the generated Vue"),
+    ):
+        if needle not in codegen_script:
+            fail(f"hack/test-codegen.sh must {description} ({needle})")
+
     # --- compose-smoke matrix ----------------------------------------------
     smoke_job = job_block(workflow, "compose-smoke")
     smoke_legs = matrix_values(smoke_job)

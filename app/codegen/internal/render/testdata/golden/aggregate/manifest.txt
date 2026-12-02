@@ -1,0 +1,8 @@
+app/admin/api/contract/v1/contract.go	scaffold-once
+app/admin/internal/controller/generated/contract.go	scaffold-once
+app/admin/internal/service/contract/contract.go	scaffold-once
+app/admin/internal/boot/generated_contract.go	generated-owned
+web/src/api/generated/contract.ts	generated-owned
+web/src/views/system/contract/index.vue	scaffold-once
+app/admin/internal/service/contract/contract-item.go	scaffold-once
+app/admin/internal/service/contract/contract-attachment.go	scaffold-once

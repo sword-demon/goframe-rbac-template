@@ -1,6 +1,7 @@
 import http from './http'
 import type {
   AuditItem,
+  PageResult,
   ConfigItem,
   DeptNode,
   DictItem,
@@ -17,11 +18,6 @@ import type {
   RoleItem,
   UserItem,
 } from './types'
-
-export interface PageResult<T> {
-  total: number
-  list: T[]
-}
 
 export const userApi = {
   list(params: Record<string, unknown>) {

@@ -39,7 +39,7 @@ http.interceptors.response.use(
     if (body && typeof body.code === 'string') {
       if (body.code !== 'OK') {
         return Promise.reject(
-          new ApiError(body.code, body.message, response.status)
+          new ApiError(body.code, body.message, response.status, body.data)
         )
       }
       return body.data

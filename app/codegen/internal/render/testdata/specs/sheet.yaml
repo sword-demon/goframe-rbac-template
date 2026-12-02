@@ -1,0 +1,71 @@
+version: 2
+module: contact
+table: sys_contact
+route: /contacts
+menu:
+    name: 联系人
+    parent: menu:system
+    icon: Grid
+permissions:
+    - contact:list
+    - contact:create
+    - contact:update
+    - contact:delete
+dataScope: dept
+audit: true
+fields:
+    - column: name
+      label: 名称
+      control: input
+      required: true
+      maxLength: 64
+      list: true
+      form: true
+      query: like
+    - column: code
+      label: 编码
+      control: input
+      required: true
+      maxLength: 32
+      list: true
+      form: true
+      query: like
+    - column: phone
+      label: 联系电话
+      control: input
+      maxLength: 32
+      list: true
+      form: true
+      mask: phone
+    - column: level
+      label: 级别
+      control: select
+      maxLength: 16
+      list: true
+      form: true
+      query: eq
+      dict: contact_level
+    - column: status
+      label: 状态
+      control: switch
+      list: true
+      form: true
+      query: eq
+    - column: sort
+      label: 排序
+      control: number
+      list: true
+      form: true
+    - column: dept_id
+      label: 部门
+      control: dept
+      list: true
+      form: true
+    - column: published_at
+      label: published_at
+      control: datetime
+      list: true
+      form: true
+      query: between
+import: true
+export: true

@@ -67,8 +67,13 @@ def main(argv: list[str]) -> int:
     for prefix, minimum in sorted(thresholds, key=lambda item: item[0]):
         total, covered = totals[prefix]
         if total == 0:
-            print(f"coverage {prefix}: no statements found", file=sys.stderr)
-            failed = True
+            if minimum == 0:
+                # Constant/type-only skeletons have no executable statements.
+                # A positive floor still fails closed on a missing package.
+                print(f"coverage {prefix}: no statements, explicit zero floor [ok]")
+            else:
+                print(f"coverage {prefix}: no statements found", file=sys.stderr)
+                failed = True
             continue
         actual = covered * 100 / total
         status = "ok" if actual >= minimum else "FAIL"

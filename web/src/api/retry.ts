@@ -16,13 +16,34 @@ function isAuthEndpoint(url?: string): boolean {
   return path === '/auth/login' || path === '/auth/refresh'
 }
 
+/**
+ * Reads the body of a failed request. A file download asks for a blob, so its
+ * error body arrives as one and has to be read as text before it can be
+ * parsed.
+ */
+async function readErrorBody(
+  data: unknown
+): Promise<ApiResponse<unknown> | undefined> {
+  if (!data) {
+    return undefined
+  }
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    const text = await data.text()
+    try {
+      return JSON.parse(text) as ApiResponse<unknown>
+    } catch {
+      return undefined
+    }
+  }
+  return data as ApiResponse<unknown>
+}
+
 export function createUnauthorizedRetryHandler(
   options: UnauthorizedRetryOptions
 ) {
   return async (error: AxiosError<ApiResponse<unknown>>) => {
     const original = error.config as RetryableConfig | undefined
     const status = error.response?.status
-    const body = error.response?.data
 
     if (
       status === 401 &&
@@ -37,8 +58,9 @@ export function createUnauthorizedRetryHandler(
       } catch {
         options.clearToken()
         options.redirectToLogin()
+        const body = await readErrorBody(error.response?.data)
         if (body?.code) {
-          throw new ApiError(body.code, body.message, status)
+          throw new ApiError(body.code, body.message, status, body.data)
         }
         throw error
       }
@@ -49,8 +71,9 @@ export function createUnauthorizedRetryHandler(
       return await options.retry(original)
     }
 
+    const body = await readErrorBody(error.response?.data)
     if (body?.code) {
-      throw new ApiError(body.code, body.message, status)
+      throw new ApiError(body.code, body.message, status, body.data)
     }
     throw error
   }

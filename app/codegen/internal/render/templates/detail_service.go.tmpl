@@ -1,0 +1,136 @@
+{{- $master := .Model}}
+{{- $detail := .Detail}}
+package {{$master.GoPackage}}
+
+{{$detail.Imports}}
+
+// {{$detail.InputType}} is one {{$detail.GoName}} row of a master create or update
+// request. The foreign key is filled from the master and never accepted.
+type {{$detail.InputType}} struct {
+	Id int64
+{{- range $detail.Fields}}
+	{{.GoName}} {{.GoType}}
+{{- end}}
+}
+
+// {{$detail.ViewType}} is one {{$detail.GoName}} row read back with its master.
+type {{$detail.ViewType}} struct {
+	Id int64 `json:"id"`
+{{- range $detail.Fields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
+{{- end}}
+}
+
+// {{$detail.ChildFunc}} assembles the child table for aggregate.Save. The
+// returned rows carry the foreign key, so the caller never sets it.
+func {{$detail.ChildFunc}}(ctx context.Context, masterID int64, rows []{{$detail.InputType}}) aggregate.Child {
+	return aggregate.Child{
+		Detail: aggregate.Detail{Table: dao.{{$detail.TableGoName}}.Table(), ForeignKey: dao.{{$detail.TableGoName}}.Columns().{{$detail.FKGoName}}},
+		Model:  dao.{{$detail.TableGoName}}.Ctx(ctx),
+		Rows: func(masterID int64) ([]aggregate.Row, error) {
+			return {{$detail.ChildFunc}}Rows(masterID, rows)
+		},
+	}
+}
+
+func {{$detail.ChildFunc}}Rows(masterID int64, rows []{{$detail.InputType}}) ([]aggregate.Row, error) {
+	result := make([]aggregate.Row, 0, len(rows))
+	for _, row := range rows {
+{{- range $detail.Form}}
+{{- if .IsString}}
+		row.{{.GoName}} = strings.TrimSpace(row.{{.GoName}})
+{{- end}}
+{{- end}}
+{{- range $detail.Form}}
+{{- if .RequiredString}}
+		if row.{{.GoName}} == "" {
+			return nil, gerror.NewCode(consts.CodeValidationFailed, "{{.Label}}不能为空")
+		}
+{{- end}}
+{{- end}}
+{{- if $detail.HasStatus}}
+		if err := refdata.ValidateStatus(row.Status); err != nil {
+			return nil, err
+		}
+{{- end}}
+		data := do.{{$detail.TableGoName}}{
+			{{$detail.FKGoName}}: masterID,
+{{- range $detail.Form}}
+{{- if .IsMasked}}
+			// An empty masked value keeps the stored plaintext on update; a new
+			// row stores the empty string, exactly as single-table create does.
+			{{.GoName}}: row.{{.GoName}},
+{{- else}}
+			{{.GoName}}: row.{{.GoName}},
+{{- end}}
+{{- end}}
+		}
+{{- if $detail.HasMasked}}
+		if row.Id != 0 {
+{{- range $detail.Form}}
+{{- if .IsMasked}}
+			if row.{{.GoName}} == "" {
+				data.{{.GoName}} = nil
+			}
+{{- end}}
+{{- end}}
+		}
+{{- end}}
+		result = append(result, aggregate.Row{ID: row.Id, Data: data})
+	}
+	return result, nil
+}
+
+// {{$detail.LoadFunc}} reads the {{$detail.GoName}} rows of one page of masters,
+// keyed by master id, in the order the tabs show them.
+func {{$detail.LoadFunc}}(ctx context.Context, masterIDs []int64) (map[int64][]{{$detail.ViewType}}, error) {
+	var rows []entity.{{$detail.TableGoName}}
+	if err := dao.{{$detail.TableGoName}}.Ctx(ctx).
+		WhereIn(dao.{{$detail.TableGoName}}.Columns().{{$detail.FKGoName}}, masterIDs).
+{{- if $detail.HasSort}}
+		OrderAsc(dao.{{$detail.TableGoName}}.Columns().{{$detail.SortField}}).
+{{- end}}
+		OrderAsc(dao.{{$detail.TableGoName}}.Columns().Id).
+		Scan(&rows); err != nil {
+		return nil, err
+	}
+{{- if $detail.HasMasked}}
+	unmask := canUnmask(ctx)
+{{- end}}
+	grouped := make(map[int64][]{{$detail.ViewType}}, len(masterIDs))
+	for _, row := range rows {
+		masterID := {{if $detail.FKNeedsCast}}int64(row.{{$detail.FKGoName}}){{else}}row.{{$detail.FKGoName}}{{end}}
+		grouped[masterID] = append(grouped[masterID], to{{$detail.GoName}}View(row{{if $detail.HasMasked}}, unmask{{end}}))
+	}
+	return grouped, nil
+}
+
+func to{{$detail.GoName}}View(row entity.{{$detail.TableGoName}}{{if $detail.HasMasked}}, unmask bool{{end}}) {{$detail.ViewType}} {
+{{- range $detail.Fields}}
+{{- if .IsMasked}}
+	{{.GoName}} := row.{{.GoName}}
+	if !unmask {
+		{{.GoName}} = mask.{{.MaskFunc}}({{.GoName}})
+	}
+{{- end}}
+{{- end}}
+	return {{$detail.ViewType}}{
+		Id: {{if $detail.IDNeedsCast}}int64(row.Id){{else}}row.Id{{end}},
+{{- range $detail.Fields}}
+{{- if .IsTime}}
+		{{.GoName}}: refdata.CreatedAt(row.{{.GoName}}),
+{{- else if .IsMasked}}
+		{{.GoName}}: {{.GoName}},
+{{- else}}
+		{{.GoName}}: row.{{.GoName}},
+{{- end}}
+{{- end}}
+	}
+}
+
+{{if $detail.DeclaresMaskHelper}}
+func canUnmask(ctx context.Context) bool {
+	allowed, err := authz.Can(ctx, "sensitive:view")
+	return err == nil && allowed
+}
+{{end}}

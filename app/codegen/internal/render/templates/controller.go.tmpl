@@ -1,0 +1,261 @@
+package generated
+
+import (
+	"context"
+{{- if .HasExport}}
+	"github.com/gogf/gf/v2/os/gtime"
+{{- end}}
+
+	v1 "{{.ImportPrefix}}/app/admin/api/{{.GoPackage}}/v1"
+	"{{.ImportPrefix}}/app/admin/internal/middleware/response"
+{{- if .HasBetween}}
+	"{{.ImportPrefix}}/app/admin/internal/query"
+{{- end}}
+	"{{.ImportPrefix}}/app/admin/internal/service/authz"
+{{- if .HasImport}}
+	"{{.ImportPrefix}}/app/admin/internal/service/sheet"
+{{- end}}
+	svc "{{.ImportPrefix}}/app/admin/internal/service/{{.GoPackage}}"
+)
+
+type {{.GoName}}Controller struct {
+	service *svc.Service
+}
+
+func New{{.GoName}}V1() *{{.GoName}}Controller {
+	return &{{.GoName}}Controller{service: svc.New()}
+}
+
+func init() {
+	Register(New{{.GoName}}V1())
+}
+
+func (c *{{.GoName}}Controller) List(ctx context.Context, req *v1.ListReq) (*v1.ListRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:list"); err != nil {
+		return nil, err
+	}
+{{- range .BetweenFields}}
+	{{.GoName}}Start, err := query.Time(req.{{.StartName}})
+	if err != nil {
+		return nil, err
+	}
+	{{.GoName}}End, err := query.Time(req.{{.EndName}})
+	if err != nil {
+		return nil, err
+	}
+{{- end}}
+	total, list, err := c.service.List(ctx, svc.ListQuery{
+{{- range .QueryFields}}
+{{- if .Between}}
+		{{.StartName}}: {{.GoName}}Start,
+		{{.EndName}}: {{.GoName}}End,
+{{- else}}
+		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+{{- end}}
+		Page:     req.Page,
+		PageSize: req.PageSize,
+	})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]v1.Item, 0, len(list))
+	for _, item := range list {
+		items = append(items, to{{.GoName}}Item(item))
+	}
+	return &v1.ListRes{Total: total, List: items}, nil
+}
+{{- if .Tree}}
+
+func (c *{{.GoName}}Controller) Tree(ctx context.Context, _ *v1.TreeReq) (*v1.TreeRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:list"); err != nil {
+		return nil, err
+	}
+	list, err := c.service.Tree(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]v1.Item, 0, len(list))
+	for _, item := range list {
+		items = append(items, to{{.GoName}}Item(item))
+	}
+	return &v1.TreeRes{List: items}, nil
+}
+{{- end}}
+
+func (c *{{.GoName}}Controller) Create(ctx context.Context, req *v1.CreateReq) (*v1.CreateRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:create"); err != nil {
+		return nil, err
+	}
+	id, err := c.service.Create(ctx, svc.CreateInput{
+{{- range .FormFields}}
+		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+{{- range .Details}}
+		{{.GoName}}: {{$.GoName}}To{{.GoName}}Inputs(req.{{.GoName}}),
+{{- end}}
+	})
+	if err != nil {
+		return nil, err
+	}
+	response.SetCreated(ctx)
+	return &v1.CreateRes{Id: id}, nil
+}
+
+func (c *{{.GoName}}Controller) Update(ctx context.Context, req *v1.UpdateReq) (*v1.UpdateRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:update"); err != nil {
+		return nil, err
+	}
+	if err := c.service.Update(ctx, req.Id, svc.UpdateInput{
+{{- range .FormFields}}
+		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+{{- range .Details}}
+		{{.GoName}}: {{$.GoName}}To{{.GoName}}Inputs(req.{{.GoName}}),
+{{- end}}
+	}); err != nil {
+		return nil, err
+	}
+	return &v1.UpdateRes{}, nil
+}
+
+func (c *{{.GoName}}Controller) Delete(ctx context.Context, req *v1.DeleteReq) (*v1.DeleteRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:delete"); err != nil {
+		return nil, err
+	}
+	if err := c.service.Delete(ctx, req.Id); err != nil {
+		return nil, err
+	}
+	return &v1.DeleteRes{}, nil
+}
+{{- if .HasImport}}
+
+func (c *{{.GoName}}Controller) Import(ctx context.Context, req *v1.ImportReq) (*v1.ImportRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:import"); err != nil {
+		return nil, err
+	}
+	content, err := sheet.ReadUploadFile(req.File)
+	if err != nil {
+		return nil, err
+	}
+	imported, err := c.service.Import(ctx, content)
+	if err != nil {
+		return nil, err
+	}
+	return &v1.ImportRes{Imported: imported}, nil
+}
+
+func (c *{{.GoName}}Controller) ImportTemplate(ctx context.Context, _ *v1.ImportTemplateReq) (*v1.ImportTemplateRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:import"); err != nil {
+		return nil, err
+	}
+	content, err := c.service.ImportTemplate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = response.WriteFile(ctx, "{{.Module}}_import_template.xlsx", content); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+{{- end}}
+{{- if .HasExport}}
+
+func (c *{{.GoName}}Controller) Export(ctx context.Context, req *v1.ExportReq) (*v1.ExportRes, error) {
+	if err := authz.Require(ctx, "{{.Module}}:export"); err != nil {
+		return nil, err
+	}
+{{- range .BetweenFields}}
+	{{.GoName}}Start, err := query.Time(req.{{.StartName}})
+	if err != nil {
+		return nil, err
+	}
+	{{.GoName}}End, err := query.Time(req.{{.EndName}})
+	if err != nil {
+		return nil, err
+	}
+{{- end}}
+	content, err := c.service.Export(ctx, svc.ListQuery{
+{{- range .QueryFields}}
+{{- if .Between}}
+		{{.StartName}}: {{.GoName}}Start,
+		{{.EndName}}: {{.GoName}}End,
+{{- else}}
+		{{.GoName}}: req.{{.GoName}},
+{{- end}}
+{{- end}}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err = response.WriteFile(ctx, "{{.Module}}_"+gtime.Now().Format("20060102150405")+".xlsx", content); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+{{- end}}
+
+func to{{.GoName}}Item(item svc.View) v1.Item {
+{{- if .Tree}}
+	result := v1.Item{
+		Id: item.Id,
+{{- range .ItemFields}}
+		{{.GoName}}: item.{{.GoName}},
+{{- end}}
+{{- range .Details}}
+		{{.GoName}}: to{{.GoName}}Items(item.{{.GoName}}),
+{{- end}}
+{{- if .HasCreatedAt}}
+		CreatedAt: item.CreatedAt,
+{{- end}}
+	}
+	if len(item.Children) > 0 {
+		result.Children = make([]v1.Item, 0, len(item.Children))
+		for _, child := range item.Children {
+			result.Children = append(result.Children, to{{.GoName}}Item(child))
+		}
+	}
+	return result
+{{- else}}
+	return v1.Item{
+		Id: item.Id,
+{{- range .ItemFields}}
+		{{.GoName}}: item.{{.GoName}},
+{{- end}}
+{{- range .Details}}
+		{{.GoName}}: to{{.GoName}}Items(item.{{.GoName}}),
+{{- end}}
+{{- if .HasCreatedAt}}
+		CreatedAt: item.CreatedAt,
+{{- end}}
+	}
+{{- end}}
+}
+{{- range .Details}}
+
+func {{$.GoName}}To{{.GoName}}Inputs(rows []v1.{{.GoName}}Req) []svc.{{.GoName}}Input {
+	inputs := make([]svc.{{.GoName}}Input, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, svc.{{.GoName}}Input{
+			Id: row.Id,
+{{- range .Fields}}
+			{{.GoName}}: row.{{.GoName}},
+{{- end}}
+		})
+	}
+	return inputs
+}
+
+func to{{.GoName}}Items(rows []svc.{{.GoName}}View) []v1.{{.GoName}}Item {
+	items := make([]v1.{{.GoName}}Item, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, v1.{{.GoName}}Item{
+			Id: row.Id,
+{{- range .Fields}}
+			{{.GoName}}: row.{{.GoName}},
+{{- end}}
+		})
+	}
+	return items
+}
+{{- end}}

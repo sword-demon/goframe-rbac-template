@@ -171,6 +171,10 @@ func seedBaseline(ctx context.Context, tx gdb.TX, password string) error {
 		}
 	}
 
+	if err = runGeneratedSeeders(ctx, tx); err != nil {
+		return err
+	}
+
 	if err = seedReferenceData(ctx, tx); err != nil {
 		return err
 	}

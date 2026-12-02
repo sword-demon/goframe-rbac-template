@@ -1,0 +1,58 @@
+version: 1
+module: notice_type
+table: sys_notice_type
+route: /notice-types
+menu:
+    name: 通知类型
+    parent: menu:system
+    icon: Grid
+permissions:
+    - notice_type:list
+    - notice_type:create
+    - notice_type:update
+    - notice_type:delete
+dataScope: dept
+audit: true
+fields:
+    - column: name
+      label: 名称
+      control: input
+      maxLength: 32
+      list: true
+      form: true
+      query: like
+    - column: code
+      label: 编码
+      control: input
+      required: true
+      maxLength: 32
+      list: true
+      form: true
+      query: like
+    - column: phone
+      label: 联系电话
+      control: input
+      maxLength: 32
+      list: true
+      form: true
+      mask: phone
+    - column: level
+      label: 级别
+      control: select
+      maxLength: 16
+      list: true
+      form: true
+      query: eq
+      dict: notice_level
+    - column: status
+      label: 状态
+      control: switch
+      list: true
+      form: true
+      query: eq
+    - column: published_at
+      label: published_at
+      control: datetime
+      list: true
+      form: false
+      query: between

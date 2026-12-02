@@ -1,0 +1,595 @@
+package {{.GoPackage}}
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+{{- if .HasBetween}}
+	"time"
+{{- end}}
+{{- if .NeedsStrings}}
+	"strings"
+{{- end}}
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
+{{- if .HasTimeField}}
+	"github.com/gogf/gf/v2/os/gtime"
+{{- end}}
+
+	"{{.ImportPrefix}}/app/admin/internal/consts"
+	"{{.ImportPrefix}}/app/admin/internal/dao"
+	"{{.ImportPrefix}}/app/admin/internal/model/do"
+	"{{.ImportPrefix}}/app/admin/internal/model/entity"
+{{- if or .Audit .HasMasked .DataScope}}
+	"{{.ImportPrefix}}/app/admin/internal/service/container"
+{{- end}}
+	"{{.ImportPrefix}}/app/admin/internal/service/dberr"
+{{- if .MasterHasMasked}}
+	"{{.ImportPrefix}}/app/admin/internal/service/authz"
+	"{{.ImportPrefix}}/app/admin/internal/service/mask"
+{{- end}}
+{{- if .HasDetails}}
+	"{{.ImportPrefix}}/app/admin/internal/service/aggregate"
+{{- end}}
+	"{{.ImportPrefix}}/app/admin/internal/service/refdata"
+{{- if .DataScope}}
+	"{{.ImportPrefix}}/app/admin/internal/service/scope"
+{{- end}}
+{{- if .Tree}}
+	"{{.ImportPrefix}}/app/admin/internal/service/tree"
+{{- end}}
+{{- if .ScopeFix}}
+	"{{.ImportPrefix}}/app/admin/internal/service/reqctx"
+{{- end}}
+)
+
+type View struct {
+	Id int64 `json:"id"`
+{{- range .ItemFields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.ViewType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- if .Tree}}
+	Children []View `json:"children,omitempty"`
+{{- end}}
+{{- if .HasCreatedAt}}
+	CreatedAt string `json:"createdAt"`
+{{- end}}
+}
+
+type ListQuery struct {
+{{- range .QueryFields}}
+{{- if .Between}}
+	{{.StartName}} *time.Time
+	{{.EndName}} *time.Time
+{{- else}}
+	{{.GoName}} {{.QueryGoType}}
+{{- end}}
+{{- end}}
+	Page     int
+	PageSize int
+}
+
+type CreateInput struct {
+{{- range .FormFields}}
+	{{.GoName}} {{.GoType}}
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.InputType}}
+{{- end}}
+}
+
+type UpdateInput struct {
+{{- range .FormFields}}
+	{{.GoName}} {{.GoType}}
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.InputType}}
+{{- end}}
+}
+
+type Service struct{}
+
+func New() *Service {
+	return &Service{}
+}
+
+func (s *Service) List(ctx context.Context, query ListQuery) (int, []View, error) {
+	query.Page, query.PageSize = refdata.NormalizePage(query.Page, query.PageSize)
+	model, err := s.scopedModel(ctx, query)
+	if err != nil {
+		return 0, nil, err
+	}
+	total, err := model.Count()
+	if err != nil {
+		return 0, nil, err
+	}
+	var rows []entity.{{.TableGoName}}
+	if err = model.Page(query.Page, query.PageSize).
+{{- if .SortColumn}}
+		OrderAsc(dao.{{.TableGoName}}.Columns().Sort).
+{{- end}}
+		OrderAsc(dao.{{.TableGoName}}.Columns().Id).
+		Scan(&rows); err != nil {
+		return 0, nil, err
+	}
+{{- if .HasMasked}}
+	unmask := canUnmask(ctx)
+{{- end}}
+	views := make([]View, 0, len(rows))
+	for _, row := range rows {
+		views = append(views, toView(row{{if .MasterHasMasked}}, unmask{{end}}))
+	}
+{{- if .HasDetails}}
+	if len(views) > 0 {
+		ids := make([]int64, 0, len(views))
+		for _, view := range views {
+			ids = append(ids, view.Id)
+		}
+{{- range .Details}}
+		{{.JSONName}}Rows, err := {{.LoadFunc}}(ctx, ids)
+		if err != nil {
+			return 0, nil, err
+		}
+{{- end}}
+		for i := range views {
+{{- range .Details}}
+			views[i].{{.GoName}} = {{.JSONName}}Rows[views[i].Id]
+{{- end}}
+		}
+	}
+{{- end}}
+{{- if .HasMasked}}
+	if unmask && len(views) > 0 {
+		s.recordSensitiveView(ctx, "list", len(views))
+	}
+{{- end}}
+	return total, views, nil
+}
+
+// scopedModel builds the query of the module: the caller's filters plus the
+// actor's data scope. The list and the export share it, so an export sees
+// exactly the rows the list would show.
+func (s *Service) scopedModel(ctx context.Context, query ListQuery) (*gdb.Model, error) {
+	model := dao.{{.TableGoName}}.Ctx(ctx)
+{{- range .QueryFields}}
+{{- if eq .Query "like"}}
+	if keyword := strings.TrimSpace(query.{{.GoName}}); keyword != "" {
+		model = model.Where("{{.Column}} LIKE ?", "%"+keyword+"%")
+	}
+{{- else if eq .Query "eq"}}
+	if query.{{.GoName}} != nil {
+		model = model.Where(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.GoName}})
+	}
+{{- else if eq .Query "between"}}
+	if query.{{.StartName}} != nil {
+		model = model.WhereGTE(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.StartName}})
+	}
+	if query.{{.EndName}} != nil {
+		model = model.WhereLTE(dao.{{$.TableGoName}}.Columns().{{.GoName}}, *query.{{.EndName}})
+	}
+{{- end}}
+{{- end}}
+{{- if .DataScope}}
+	if container.Scope != nil {
+		scoped, err := container.Scope.Apply(ctx, model, scope.Resource("{{.Module}}"))
+		if err != nil {
+			return nil, err
+		}
+		model = scoped
+	}
+{{- end}}
+	return model, nil
+}
+{{- if .Tree}}
+
+// Tree reads every row the actor may see, filters it by data scope, then
+// assembles the nested result. A node whose parent was filtered out becomes a
+// root instead of disappearing.
+func (s *Service) Tree(ctx context.Context) ([]View, error) {
+	model, err := s.scopedModel(ctx, ListQuery{})
+	if err != nil {
+		return nil, err
+	}
+	var rows []entity.{{.TableGoName}}
+	if err := model.
+{{- if .SortColumn}}
+		OrderAsc(dao.{{.TableGoName}}.Columns().Sort).
+{{- end}}
+		OrderAsc(dao.{{.TableGoName}}.Columns().Id).
+		Scan(&rows); err != nil {
+		return nil, err
+	}
+{{- if .MasterHasMasked}}
+	unmask := canUnmask(ctx)
+{{- end}}
+	views := make([]View, 0, len(rows))
+	for _, row := range rows {
+		views = append(views, toView(row{{if .MasterHasMasked}}, unmask{{end}}))
+	}
+{{- if .MasterHasMasked}}
+	if unmask && len(views) > 0 {
+		s.recordSensitiveView(ctx, "tree", len(views))
+	}
+{{- end}}
+	return tree.Build(views,
+		func(view View) int64 { return view.Id },
+		func(view View) int64 {
+{{- if .Tree.ParentNullable}}
+			if view.{{.Tree.ParentGoName}} == nil {
+				return 0
+			}
+			return int64(*view.{{.Tree.ParentGoName}})
+{{- else}}
+			return int64(view.{{.Tree.ParentGoName}})
+{{- end}}
+		},
+		func(view *View, children []View) { view.Children = children },
+	), nil
+}
+{{- end}}
+
+func (s *Service) Create(ctx context.Context, input CreateInput) (int64, error) {
+{{- range .FormFields}}
+{{- if .IsString}}
+	input.{{.GoName}} = strings.TrimSpace(input.{{.GoName}})
+{{- end}}
+{{- end}}
+{{- range .FormFields}}
+{{- if .RequiredString}}
+	if input.{{.GoName}} == "" {
+		return 0, gerror.NewCode(consts.CodeValidationFailed, "{{.Label}}不能为空")
+	}
+{{- end}}
+{{- end}}
+{{- if .StatusField}}
+	if err := refdata.ValidateStatus(input.Status); err != nil {
+		return 0, err
+	}
+{{- end}}
+{{- range .FormFields}}
+{{- if .IsTime}}
+	// The API carries a timestamp as text; the ORM column is a time value.
+	var {{.GoName}}Value *gtime.Time
+	if input.{{.GoName}} != "" {
+		parsed, err := gtime.StrToTime(input.{{.GoName}})
+		if err != nil {
+			return 0, gerror.NewCode(consts.CodeValidationFailed, "{{.Label}}格式不正确")
+		}
+		{{.GoName}}Value = parsed
+	}
+{{- end}}
+{{- end}}
+{{- if .Tree}}
+{{- if .Tree.ParentNullable}}
+	var parentID int64
+	if input.{{.Tree.ParentGoName}} != nil {
+		parentID = int64(*input.{{.Tree.ParentGoName}})
+	}
+{{- else}}
+	parentID := int64(input.{{.Tree.ParentGoName}})
+{{- end}}
+	if err := tree.CheckParent(ctx, dao.{{.TableGoName}}.Ctx(ctx),
+		dao.{{.TableGoName}}.Columns().Id, dao.{{.TableGoName}}.Columns().{{.Tree.ParentGoName}}, 0, parentID); err != nil {
+		return 0, err
+	}
+{{- end}}
+{{- if .ScopeFix}}
+	actor, ok := reqctx.UserFrom(ctx)
+	if !ok {
+		return 0, gerror.NewCode(consts.CodeForbidden, "登录状态无效")
+	}
+	if container.Scope == nil {
+		return 0, gerror.NewCode(consts.CodeInternalError, "数据权限未初始化")
+	}
+	allowed, err := container.Scope.AllowsDept(ctx, input.{{.DeptGoName}})
+	if err != nil {
+		return 0, err
+	}
+	if !allowed {
+		return 0, gerror.NewCode(consts.CodeForbidden, "部门超出数据权限范围")
+	}
+{{- end}}
+{{- if .HasDetails}}
+	var id int64
+	err := dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		created, err := dao.{{.TableGoName}}.Ctx(ctx).Data(do.{{.TableGoName}}{
+{{- range .FormFields}}
+{{- if .IsTreeParent}}
+			{{.GoName}}: {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}},
+{{- else if .IsTime}}
+			{{.GoName}}: {{.GoName}}Value,
+{{- else}}
+			{{.GoName}}: input.{{.GoName}},
+{{- end}}
+{{- end}}
+{{- if .ScopeFix}}
+{{- if .HasCreatedBy}}
+			CreatedBy: actor.ID,
+{{- end}}
+{{- end}}
+		}).InsertAndGetId()
+		if err != nil {
+			if dberr.IsDuplicateKey(err) {
+				return gerror.NewCode(consts.CodeConflict, "记录已存在")
+			}
+			return err
+		}
+		id = created
+		summary, err := aggregate.Save(ctx, id, []aggregate.Child{
+{{- range .Details}}
+			{{.ChildFunc}}(ctx, id, input.{{.GoName}}),
+{{- end}}
+		})
+		if err != nil {
+			return err
+		}
+{{- if .Audit}}
+		if container.Audit != nil {
+			container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.create", id, summary)
+		}
+{{- end}}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
+{{- else}}
+	id, err := dao.{{.TableGoName}}.Ctx(ctx).Data(do.{{.TableGoName}}{
+{{- range .FormFields}}
+{{- if .IsTreeParent}}
+		{{.GoName}}: {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}},
+{{- else if .IsTime}}
+		{{.GoName}}: {{.GoName}}Value,
+{{- else}}
+		{{.GoName}}: input.{{.GoName}},
+{{- end}}
+{{- end}}
+{{- if .ScopeFix}}
+{{- if .HasCreatedBy}}
+		CreatedBy: actor.ID,
+{{- end}}
+{{- end}}
+	}).InsertAndGetId()
+	if err != nil {
+		if dberr.IsDuplicateKey(err) {
+			return 0, gerror.NewCode(consts.CodeConflict, "记录已存在")
+		}
+		return 0, err
+	}
+{{- if .Audit}}
+	if container.Audit != nil {
+		container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.create", id, nil)
+	}
+{{- end}}
+	return id, nil
+{{- end}}
+}
+
+func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) error {
+	if _, err := s.ensureExists(ctx, id); err != nil {
+		return err
+	}
+{{- range .FormFields}}
+{{- if .IsString}}
+	input.{{.GoName}} = strings.TrimSpace(input.{{.GoName}})
+{{- end}}
+{{- end}}
+{{- range .FormFields}}
+{{- if .RequiredString}}
+	if input.{{.GoName}} == "" {
+		return gerror.NewCode(consts.CodeValidationFailed, "{{.Label}}不能为空")
+	}
+{{- end}}
+{{- end}}
+{{- if .StatusField}}
+	if err := refdata.ValidateStatus(input.Status); err != nil {
+		return err
+	}
+{{- end}}
+{{- range .FormFields}}
+{{- if .IsTime}}
+	// The API carries a timestamp as text; the ORM column is a time value.
+	// An empty value leaves the stored timestamp untouched.
+	var {{.GoName}}Value *gtime.Time
+	if input.{{.GoName}} != "" {
+		parsed, err := gtime.StrToTime(input.{{.GoName}})
+		if err != nil {
+			return gerror.NewCode(consts.CodeValidationFailed, "{{.Label}}格式不正确")
+		}
+		{{.GoName}}Value = parsed
+	}
+{{- end}}
+{{- end}}
+{{- if .Tree}}
+{{- if .Tree.ParentNullable}}
+	var parentID int64
+	if input.{{.Tree.ParentGoName}} != nil {
+		parentID = int64(*input.{{.Tree.ParentGoName}})
+	}
+{{- else}}
+	parentID := int64(input.{{.Tree.ParentGoName}})
+{{- end}}
+	if err := tree.CheckParent(ctx, dao.{{.TableGoName}}.Ctx(ctx),
+		dao.{{.TableGoName}}.Columns().Id, dao.{{.TableGoName}}.Columns().{{.Tree.ParentGoName}}, id, parentID); err != nil {
+		return err
+	}
+{{- end}}
+{{- if .HasDetails}}
+	return dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+{{- end}}
+	data := do.{{.TableGoName}}{}
+{{- range .FormFields}}
+{{- if not (and $.ScopeFix .IsDept)}}
+{{- if .IsTreeParent}}
+	data.{{.GoName}} = {{if $.Tree.ParentNullable}}parentValue(input.{{.GoName}}){{else}}input.{{.GoName}}{{end}}
+{{- else if .IsMasked}}
+	// A masked field arrives empty when the caller cannot see the plaintext;
+	// leaving it unset preserves the stored value.
+	if input.{{.GoName}} != "" {
+		data.{{.GoName}} = input.{{.GoName}}
+	}
+{{- else if .IsTime}}
+	data.{{.GoName}} = {{.GoName}}Value
+{{- else}}
+	data.{{.GoName}} = input.{{.GoName}}
+{{- end}}
+{{- end}}
+{{- end}}
+	if _, err := dao.{{.TableGoName}}.Ctx(ctx).
+		Where(dao.{{.TableGoName}}.Columns().Id, id).
+		Data(data).Update(); err != nil {
+		if dberr.IsDuplicateKey(err) {
+			return gerror.NewCode(consts.CodeConflict, "记录已存在")
+		}
+		return err
+	}
+{{- if .HasDetails}}
+	summary, err := aggregate.Save(ctx, id, []aggregate.Child{
+{{- range .Details}}
+		{{.ChildFunc}}(ctx, id, input.{{.GoName}}),
+{{- end}}
+	})
+	if err != nil {
+		return err
+	}
+{{- if .Audit}}
+	if container.Audit != nil {
+		container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.update", id, summary)
+	}
+{{- end}}
+	return nil
+	})
+{{- else}}
+{{- if .Audit}}
+	if container.Audit != nil {
+		container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.update", id, nil)
+	}
+{{- end}}
+	return nil
+{{- end}}
+}
+
+func (s *Service) Delete(ctx context.Context, id int64) error {
+	if _, err := s.ensureExists(ctx, id); err != nil {
+		return err
+	}
+{{- if .Tree}}
+	hasChildren, err := tree.HasChildren(ctx, dao.{{.TableGoName}}.Ctx(ctx), dao.{{.TableGoName}}.Columns().{{.Tree.ParentGoName}}, id)
+	if err != nil {
+		return err
+	}
+	if hasChildren {
+		return gerror.NewCode(consts.CodeTreeHasChildren, "存在子节点，不能删除")
+	}
+{{- end}}
+{{- if .HasDetails}}
+	return dao.{{.TableGoName}}.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if err := aggregate.DeleteChildren(ctx, id, []aggregate.Child{
+{{- range .Details}}
+			{{.ChildFunc}}(ctx, id, nil),
+{{- end}}
+		}); err != nil {
+			return err
+		}
+		if _, err := dao.{{.TableGoName}}.Ctx(ctx).
+			Where(dao.{{.TableGoName}}.Columns().Id, id).
+			Delete(); err != nil {
+			return err
+		}
+{{- if .Audit}}
+		if container.Audit != nil {
+			container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.delete", id, nil)
+		}
+{{- end}}
+		return nil
+	})
+{{- else}}
+	_, err {{if .Tree}}= {{else}}:= {{end}}dao.{{.TableGoName}}.Ctx(ctx).
+		Where(dao.{{.TableGoName}}.Columns().Id, id).
+		Delete()
+	if err != nil {
+		return err
+	}
+{{- if .Audit}}
+	if container.Audit != nil {
+		container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.delete", id, nil)
+	}
+{{- end}}
+	return nil
+{{- end}}
+}
+
+func (s *Service) ensureExists(ctx context.Context, id int64) (*entity.{{.TableGoName}}, error) {
+	var row entity.{{.TableGoName}}
+	if err := dao.{{.TableGoName}}.Ctx(ctx).
+		Where(dao.{{.TableGoName}}.Columns().Id, id).
+		Scan(&row); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if row.Id == 0 {
+		return nil, gerror.NewCode(consts.CodeNotFound, "记录不存在")
+	}
+	return &row, nil
+}
+
+{{- if and .Tree .Tree.ParentNullable}}
+
+// parentValue writes a NULL root explicitly: the ORM drops a nil DO field, so a
+// cleared parent would otherwise keep the previous one on update.
+func parentValue(value {{.Tree.ParentGoType}}) any {
+	if value == nil {
+		return gdb.Raw("NULL")
+	}
+	return *value
+}
+{{- end}}
+
+{{if .MasterHasMasked}}
+func canUnmask(ctx context.Context) bool {
+	allowed, err := authz.Can(ctx, "sensitive:view")
+	return err == nil && allowed
+}
+
+{{end}}
+{{- if .HasMasked}}
+func (s *Service) recordSensitiveView(ctx context.Context, view string, count int) {
+	if container.Audit == nil {
+		return
+	}
+	container.Audit.RecordFor(ctx, "{{.Module}}", "{{.Module}}.sensitive.view", 0, map[string]any{
+		"scope": view,
+		"count": count,
+	})
+}
+
+{{end}}
+func toView(row entity.{{.TableGoName}}{{if .MasterHasMasked}}, unmask bool{{end}}) View {
+{{- range .ItemFields}}
+{{- if .IsMasked}}
+	{{.GoName}} := row.{{.GoName}}
+	if !unmask {
+		{{.GoName}} = mask.{{.MaskFunc}}({{.GoName}})
+	}
+{{- end}}
+{{- end}}
+	return View{
+		Id: {{if .IDNeedsCast}}int64(row.Id){{else}}row.Id{{end}},
+{{- range .ItemFields}}
+{{- if .IsTime}}
+		{{.GoName}}: refdata.CreatedAt(row.{{.GoName}}),
+{{- else if .IsMasked}}
+		{{.GoName}}: {{.GoName}},
+{{- else}}
+		{{.GoName}}: row.{{.GoName}},
+{{- end}}
+{{- end}}
+{{- if .HasCreatedAt}}
+		CreatedAt: refdata.CreatedAt(row.CreatedAt),
+{{- end}}
+	}
+}

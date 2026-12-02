@@ -1,0 +1,138 @@
+package v1
+
+import (
+	"github.com/gogf/gf/v2/frame/g"
+{{- if .HasImport}}
+	"github.com/gogf/gf/v2/net/ghttp"
+{{- end}}
+)
+
+type Item struct {
+	Id int64 `json:"id"`
+{{- range .ItemFields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.GoName}}Item `json:"{{.JSONName}}"`
+{{- end}}
+{{- if .Tree}}
+	Children []Item `json:"children,omitempty"`
+{{- end}}
+{{- if .HasCreatedAt}}
+	CreatedAt string `json:"createdAt"`
+{{- end}}
+}
+
+{{range .Details}}
+// {{.GoName}}Item is one {{.GoName}} row read back with its master.
+type {{.GoName}}Item struct {
+	Id int64 `json:"id"`
+{{- range .Fields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"`
+{{- end}}
+}
+
+// {{.GoName}}Req is one {{.GoName}} row of a create or update request. The foreign
+// key is filled from the master and not accepted from the caller.
+type {{.GoName}}Req struct {
+	Id int64 `json:"id"`
+{{- range .Fields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
+{{- end}}
+}
+{{end}}
+
+type ListReq struct {
+	g.Meta `path:"{{.Route}}" method:"get" tags:"{{.GoName}}" summary:"{{.MenuName}}列表"`
+{{- range .QueryFields}}
+{{- if .Between}}
+	{{.StartName}} string `json:"{{.StartJSON}}"`
+	{{.EndName}} string `json:"{{.EndJSON}}"`
+{{- else}}
+	{{.GoName}} {{.QueryGoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- end}}
+	Page     int `json:"page" d:"1"`
+	PageSize int `json:"pageSize" d:"20"`
+}
+
+type ListRes struct {
+	Total int    `json:"total"`
+	List  []Item `json:"list"`
+}
+{{if .Tree}}
+type TreeReq struct {
+	g.Meta `path:"{{.Route}}/tree" method:"get" tags:"{{.GoName}}" summary:"{{.MenuName}}树"`
+}
+
+type TreeRes struct {
+	List []Item `json:"list"`
+}
+{{end}}
+
+type CreateReq struct {
+	g.Meta `path:"{{.Route}}" method:"post" tags:"{{.GoName}}" summary:"新增{{.MenuName}}"`
+{{- range .FormFields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.GoName}}Req `json:"{{.JSONName}}"`
+{{- end}}
+}
+
+type CreateRes struct {
+	Id int64 `json:"id"`
+}
+
+type UpdateReq struct {
+	g.Meta `path:"{{.Route}}/{id}" method:"put" tags:"{{.GoName}}" summary:"编辑{{.MenuName}}"`
+	Id     int64 `json:"id"`
+{{- range .FormFields}}
+	{{.GoName}} {{.GoType}} `json:"{{.JSONName}}"{{.DefaultTag}}{{.ValidationTag}}`
+{{- end}}
+{{- range .Details}}
+	{{.GoName}} []{{.GoName}}Req `json:"{{.JSONName}}"`
+{{- end}}
+}
+
+type UpdateRes struct{}
+
+type DeleteReq struct {
+	g.Meta `path:"{{.Route}}/{id}" method:"delete" tags:"{{.GoName}}" summary:"删除{{.MenuName}}"`
+	Id     int64 `json:"id"`
+}
+
+type DeleteRes struct{}
+{{- if .HasImport}}
+
+type ImportReq struct {
+	g.Meta `path:"{{.Route}}/import" method:"post" tags:"{{.GoName}}" summary:"导入{{.MenuName}}" mime:"multipart/form-data"`
+	File   *ghttp.UploadFile `json:"file" type:"file" description:"导入文件"`
+}
+
+type ImportRes struct {
+	Imported int `json:"imported"`
+}
+
+type ImportTemplateReq struct {
+	g.Meta `path:"{{.Route}}/import-template" method:"get" tags:"{{.GoName}}" summary:"{{.MenuName}}导入模板"`
+}
+
+type ImportTemplateRes struct{}
+{{- end}}
+{{- if .HasExport}}
+
+type ExportReq struct {
+	g.Meta `path:"{{.Route}}/export" method:"get" tags:"{{.GoName}}" summary:"导出{{.MenuName}}"`
+{{- range .QueryFields}}
+{{- if .Between}}
+	{{.StartName}} string `json:"{{.StartJSON}}"`
+	{{.EndName}} string `json:"{{.EndJSON}}"`
+{{- else}}
+	{{.GoName}} {{.QueryGoType}} `json:"{{.JSONName}}"`
+{{- end}}
+{{- end}}
+}
+
+type ExportRes struct{}
+{{- end}}

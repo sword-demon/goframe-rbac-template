@@ -43,13 +43,22 @@
 - 规格：[`.scratch/rbac-v1.3/spec.md`](../.scratch/rbac-v1.3/spec.md)（已解决）
 - 验收证据见 [testing.md](testing.md) 的 v1.3 小节
 
+## v1.4: 代码生成器（已交付）
+
+- 开发期 CLI `app/codegen`（`init` / `generate` / `validate`），不进镜像、不挂 admin API（[ADR-0024](adr/0024-codegen-is-a-dev-time-cli.md)）
+- 输入是已存在的表加一份提交进仓库的模块规格；表给物理结构，规格给界面语义（[ADR-0026](adr/0026-module-spec-is-separate-from-table-schema.md)）
+- 产出单表 CRUD 的完整垂直切片：Go 的 api / controller / service、路由与菜单权限种子，Vue 的视图、API client 与类型；DAO 交给 `gf gen dao`
+- 新模块只经扩展点注册（路由注册包、seed 追加列表、scope 收集点、前端 `import.meta.glob`），不再改共享文件（[ADR-0025](adr/0025-generated-modules-register-through-extension-points.md)）
+- 支持漂移检测与 `--refresh` 合并、模板覆盖；MySQL 8 与 PostgreSQL 17 同级
+- 规格：[`.scratch/rbac-v1.4/spec.md`](../.scratch/rbac-v1.4/spec.md)（已解决）
+- 验收证据见 [testing.md](testing.md) 的 v1.4 小节
+
 ## Next
 
 - 待规划
 
 ## Later
 
-- 代码生成器
 - 多租户
 - Oracle、SQL Server、SQLite 适配
 - 数据中台分析能力

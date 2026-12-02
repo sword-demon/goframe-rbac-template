@@ -20,6 +20,8 @@ jobs:
         run: go test ./...
       - name: Migration parity
         run: python3 hack/check-migration-parity.py
+      - name: Coverage gate regression tests
+        run: python3 hack/check-coverage_test.py
       - name: CI contract
         run: python3 hack/check-ci-contract.py
 
@@ -94,6 +96,64 @@ jobs:
         env:
           TEST_DATABASE_DSN: ${{ matrix.database_dsn }}
         run: bash hack/test-coverage.sh
+
+  # The code generator has its own acceptance path: it reads a live schema,
+  # derives a spec and renders every artifact. The suite runs once per dialect,
+  # then drives the real CLI in this checkout and proves the generated Go
+  # compiles and the generated Vue typechecks.
+  codegen:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dialect: mysql
+            database_dsn: "mysql:root:root@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=true&loc=UTC"
+          - dialect: postgres
+            database_dsn: "pgsql:postgres:root@tcp(127.0.0.1:5432)/postgres?sslmode=disable"
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres -d postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+      - name: Codegen acceptance (${{ matrix.dialect }})
+        env:
+          TEST_DATABASE_DSN: ${{ matrix.database_dsn }}
+        run: bash hack/test-codegen.sh ${{ matrix.dialect }} --verify
 
   compose-smoke:
     runs-on: ubuntu-latest

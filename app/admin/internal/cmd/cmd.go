@@ -16,6 +16,7 @@ import (
 	configController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/config"
 	deptController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/dept"
 	dictController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/dict"
+	generatedController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/generated"
 	"github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/health"
 	jobController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/job"
 	menuController "github.com/sword-demon/goframe-rbac-template/app/admin/internal/controller/menu"
@@ -83,6 +84,7 @@ func NewServer() *ghttp.Server {
 			roleController.NewV1(),
 			userController.NewV1(),
 		)
+		generatedController.Bind(group)
 	})
 	return s
 }

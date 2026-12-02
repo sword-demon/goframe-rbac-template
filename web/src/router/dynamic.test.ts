@@ -181,4 +181,22 @@ describe('dynamic menu routes', () => {
     expect(catalogEntryForPath('/system/user/')?.name).toBe('users')
     expect(catalogEntryForPath('/unknown')).toBeUndefined()
   })
+
+  it('builds a route for a view added by a generated module', () => {
+    const routes = buildDynamicRoutes([
+      {
+        id: 12,
+        parentId: 0,
+        name: '生成模块',
+        path: '/system/codegen-fixture',
+        component: 'system/codegen-fixture/index',
+        icon: 'Grid',
+        sort: 12,
+      },
+    ])
+
+    expect(routes).toHaveLength(1)
+    expect(routes[0].path).toBe('system/codegen-fixture')
+    expect(routes[0].name).toBe('menu-12')
+  })
 })

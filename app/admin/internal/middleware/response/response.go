@@ -2,6 +2,7 @@ package response
 
 import (
 	"context"
+	"errors"
 	"mime"
 	"net/http"
 
@@ -28,6 +29,19 @@ func SetCreated(ctx context.Context) {
 	if request := g.RequestFromCtx(ctx); request != nil {
 		request.Response.Status = http.StatusCreated
 	}
+}
+
+// WriteFile writes a downloadable file to the response. The response envelope
+// is skipped for it, so the bytes reach the client unchanged.
+func WriteFile(ctx context.Context, filename string, content []byte) error {
+	request := g.RequestFromCtx(ctx)
+	if request == nil {
+		return gerror.NewCode(consts.CodeInternalError, "请求上下文缺失")
+	}
+	request.Response.Header().Set("Content-Type", "application/octet-stream")
+	request.Response.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	request.Response.Write(content)
+	return nil
 }
 
 // Middleware writes the unified response envelope and maps errors to HTTP status.
@@ -58,6 +72,9 @@ func Middleware(r *ghttp.Request) {
 	)
 	if err != nil {
 		code, message = mapError(r, err)
+		if carrier, ok := errorDataOf(err); ok {
+			data = carrier.Data()
+		}
 	} else if statusCode == http.StatusNotFound {
 		code, message = consts.CodeNotFound, consts.CodeNotFound.Message()
 	} else if statusCode == http.StatusForbidden {
@@ -76,6 +93,21 @@ func Middleware(r *ghttp.Request) {
 		Message: message,
 		Data:    data,
 	})
+}
+
+// errorData is an error that carries a body next to its code, such as the
+// row errors of a failed import.
+type errorData interface {
+	Data() any
+}
+
+// errorData extracts the body of an error that carries one.
+func errorDataOf(err error) (errorData, bool) {
+	var carrier errorData
+	if errors.As(err, &carrier) {
+		return carrier, true
+	}
+	return nil, false
 }
 
 func mapError(r *ghttp.Request, err error) (consts.BizCode, string) {

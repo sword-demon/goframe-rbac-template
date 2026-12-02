@@ -1,0 +1,16 @@
+package scope
+
+import (
+	"{{.ImportPrefix}}/app/admin/internal/dao"
+)
+
+func init() {
+	if err := registerScope(Resource("{{.Module}}"), resourceScope{
+		table:            dao.{{.TableGoName}}.Table(),
+		idColumn:         dao.{{.TableGoName}}.Columns().Id,
+		selfColumn:       {{if .HasCreatedBy}}dao.{{.TableGoName}}.Columns().CreatedBy{{else}}""{{end}},
+		directDeptColumn: dao.{{.TableGoName}}.Columns().DeptId,
+	}); err != nil {
+		panic(err)
+	}
+}

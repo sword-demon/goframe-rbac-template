@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"sync"
@@ -35,6 +36,7 @@ type apiResponse struct {
 	message string
 	data    json.RawMessage
 	raw     string
+	body    []byte
 	header  http.Header
 	cookies []*http.Cookie
 }
@@ -109,6 +111,64 @@ func (c *apiClient) doPayload(method, path string, payload []byte, jsonType bool
 		path:    path,
 		status:  resp.StatusCode,
 		raw:     string(raw),
+		body:    raw,
+		header:  resp.Header.Clone(),
+		cookies: resp.Cookies(),
+	}
+	var envelope struct {
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err = json.Unmarshal(raw, &envelope); err == nil {
+		out.code = envelope.Code
+		out.message = envelope.Message
+		out.data = envelope.Data
+	}
+	return out, nil
+}
+
+// uploadFile posts a multipart form with one file field, which is how an
+// import reaches the API.
+func (c *apiClient) uploadFile(method, path, field, filename string, content []byte, accessToken, cookie string) (*apiResponse, error) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile(field, filename)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = part.Write(content); err != nil {
+		return nil, err
+	}
+	if err = writer.Close(); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(context.Background(), method, baseURL+path, &body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+	}
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	out := &apiResponse{
+		method:  method,
+		path:    path,
+		status:  resp.StatusCode,
+		raw:     string(raw),
+		body:    raw,
 		header:  resp.Header.Clone(),
 		cookies: resp.Cookies(),
 	}
