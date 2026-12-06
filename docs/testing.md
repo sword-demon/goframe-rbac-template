@@ -116,9 +116,9 @@ DATABASE_DSN="$DSN" go run .   # :8000
 | 4 | 编译与类型检查 | `bash hack/test-codegen.sh <dialect> --verify` | 真实 CLI 生成 `demo`、`notice_type`、`contract`、`category`、`contact` 五个模块，`go build ./...` 与 `npm run typecheck` 通过，脚本退出时删除生成文件 |
 | 5 | CI | `.github/workflows/ci.yml` 的 `codegen` job | 双库 matrix 各跑 `hack/test-codegen.sh <dialect> --verify`；`python3 hack/check-ci-contract.py` 守卫该命令与前端类型检查 |
 
-### 人工端到端验收（PostgreSQL 17；MySQL 8 受阻于磁盘）
+### 人工端到端验收（MySQL 8 与 PostgreSQL 17）
 
-在一次性库 `codegen_e2e` 上，用 `app/codegen/integration/pipeline_test.go` 的 fixture DDL 建 `sys_contract`（含 2 张子表）、`sys_category`、`sys_contact`，规格直接用提交的 `aggregate.yaml`、`tree.yaml`、`sheet.yaml`，再 `generate` 三个模块、`migrate up`、`seed`，服务监听 `:8015`。
+MySQL 8.0.41 与 PostgreSQL 17 各在一次性库 `codegen_e2e` 上执行同一套走查：用 `app/codegen/integration/pipeline_test.go` 的 fixture DDL 建 `sys_contract`（含 2 张子表）、`sys_category`、`sys_contact`，规格直接用提交的 `aggregate.yaml`、`tree.yaml`、`sheet.yaml`，再 `generate` 三个模块、`migrate up`、`seed`，服务监听 `:8015`。下表的观察结果在两库上一致。
 
 | 口径 | 操作 | 观察结果 |
 | --- | --- | --- |
@@ -131,7 +131,7 @@ DATABASE_DSN="$DSN" go run .   # :8000
 | 导出 | 管理员与仅 `contact:list`、`contact:export` 的用户分别导出 | 管理员（`sensitive:view`）电话为明文 `13800000001`；只读用户为 `138****0001` |
 | 批量 | `POST /api/v1/contacts/batch-update` 把两行 `status` 置 0，再 `batch-delete` | 两次 `affected` 均为 2；两行 `status=0` 且 `deleted_at` 非 0，存活行 0，`contact.batch_update` 审计恰好 1 条 |
 
-上表是 PostgreSQL 17 的观察结果。MySQL 8 这次没能跑：`mysql:8.0` 在初始化 InnoDB 时以 `No space left on device`（OS error 28）退出，OrbStack 的磁盘镜像已用满 71 GiB，而可回收的 41 GiB 卷与 10 GiB 构建缓存都属于其他项目，没有清理。MySQL 与 PostgreSQL 的生成、编译与类型检查已由 `hack/test-codegen.sh --verify` 的双库 matrix 覆盖，缺的只是这一次人工走查。
+MySQL 8.0.41 走查（2026-12-06）：`mysql:8.0` 容器就绪后建库建 fixture 表，7 个迁移全部应用，`seed` 完成；三个模块生成后真实服务启动成功，即同时验证了生成代码可编译。走查前用 SQL 建 `contact_level` 字典（重要=`high`、普通=`normal`），其余步骤与表内一致。失败导入返回 422 `REQUEST_VALIDATION_FAILED`，`data.errors` 指出第 2 行「级别」，`code=bad-1` 未落库；成功导入 `data.imported=2`；管理员导出电话为明文，仅 `contact:list` + `contact:export` 的用户导出为掩码；批量更新与删除 `affected` 均为 2，两行 `status=0` 且 `deleted_at` 非 0，存活行 0，`contact.batch_update` 审计恰好 1 条。此前 PostgreSQL 17 的同一走查也全部通过。
 
 ## 验收清单
 
@@ -147,7 +147,7 @@ DATABASE_DSN="$DSN" go run .   # :8000
 - v1.2 双库：见 v1.2 小节的 12 组证据表。
 - v1.3 调度：见「v1.3 调度验收证据」小节的单元/集成包清单与票 07 的逐条命令。
 - v1.4 代码生成：见「v1.4 代码生成验收证据」小节的自动化 5 项与 MySQL 人工端到端 7 项（生成、迁移、种子、登录、CRUD、脱敏、审计、数据权限）。
-- v1.5 代码生成增强：见「v1.5 代码生成验收证据」小节的自动化 5 项与 PostgreSQL 人工端到端（主子表 diff 与级联、树防环与删除保护、导入回滚与成功、导出脱敏、批量更新删除与汇总审计）；MySQL 8 的同一次走查因 Docker 磁盘写满没有跑成。
+- v1.5 代码生成增强：见「v1.5 代码生成验收证据」小节的自动化 5 项，以及 MySQL 8 与 PostgreSQL 17 各自完成的人工端到端（主子表 diff 与级联、树防环与删除保护、导入回滚与成功、导出脱敏、批量更新删除与汇总审计）。
 
 ## 当前状态
 

@@ -1,6 +1,6 @@
 # RBAC Admin v1.5 规格：代码生成器增强
 
-Status: ready-for-agent
+Status: resolved
 Category: enhancement
 
 ## Problem Statement
