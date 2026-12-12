@@ -1,5 +1,7 @@
 # GoFrame Template For MonoRepo
 
+中文版见 [README.zh-CN.MD](README.zh-CN.MD)。
+
 Quick Start: 
 - https://goframe.org/quick
 - https://goframe.org/docs/design/project-mono-repo
